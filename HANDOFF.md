@@ -34,38 +34,73 @@ this round so you don't have to re-discover them.
     `descriptive_statistics`'s independent per-column statistics — every column feeds
     one shared design matrix, so there's no partial result to salvage from one bad
     column.
-- **`logistic_regression` is ported, increment 1 of 2 (IRLS only, `l1_penalty == 0`)**,
-  also validated live (4 rounds on both `healthy` and `faulty`). The ADMM path
-  (`l1_penalty > 0`) is a deliberately separate, later increment -- see "Suggested next
-  step" below for why and what it needs. Binomial family added to `v6core.glm`
-  (`local_binomial_fixed_sums`/`binomial_null_model`/`local_binomial_sums`/
-  `fit_binomial_round`/`binomial_covariance`), reusing `v6core.iteration.run_iteration`
-  completely unchanged -- confirms the driver is genuinely family-agnostic, not just
-  proven against Poisson by coincidence. New this port:
-  - `min_events`/`min_events_per_parameter` (not `min_rows_per_parameter`): the
-    events-per-variable (EPV) rule is the statistically correct floor for a binary
-    outcome. `v6core.participation.min_events_per_parameter_floor` and a new
-    `BELOW_MIN_EVENTS_PER_PARAMETER` node error code mirror the rows-per-parameter
-    pattern exactly.
-  - `v6core.coerce.derive_binary_outcome` (`outcome_representation`:
+- **`logistic_regression` is fully ported, both increments.** Increment 1 (IRLS,
+  `l1_penalty == 0`) shipped in 0.1.0, validated live (4 rounds on both `healthy` and
+  `faulty`). Increment 2 (ADMM, `l1_penalty > 0`, absorbing the legacy
+  `admm_logistic_regression`) shipped in 0.2.0 this session, also validated live
+  against both scenarios (`healthy`: 3 real nodes included, ADMM converges normally;
+  `faulty`: only `gamma` survives node-level failures and ADMM still converges and
+  reports on that single surviving organization). Binomial family added to
+  `v6core.glm` (`local_binomial_fixed_sums`/`binomial_null_model`/
+  `local_binomial_sums`/`fit_binomial_round`/`binomial_covariance`/
+  `binomial_admm_x_update`), reusing `v6core.iteration.run_iteration` unchanged for
+  IRLS -- confirms the driver is genuinely family-agnostic, not just proven against
+  Poisson by coincidence.
+  - Increment 1 new-this-port: `min_events`/`min_events_per_parameter` (not
+    `min_rows_per_parameter`): the events-per-variable (EPV) rule is the
+    statistically correct floor for a binary outcome. `v6core.participation.
+    min_events_per_parameter_floor` and a new `BELOW_MIN_EVENTS_PER_PARAMETER` node
+    error code mirror the rows-per-parameter pattern exactly.
+    `v6core.coerce.derive_binary_outcome` (`outcome_representation`:
     `presence`/`equals`/`isin`, with `invert`) generalizes the legacy ADMM's
-    `_derive_binary` -- the first consumer of this standard parameter (AGENTS.md §9.1).
-  - (Quasi-)separation (`datavalgen`'s `separation` profile, `separable_marker`
-    perfectly predicts `event`) was decided up front, not discovered by a failing
-    test: `eta`/`mu` clipping (already in place for numerical stability) makes IRLS
+    `_derive_binary`. (Quasi-)separation (`datavalgen`'s `separation` profile,
+    `separable_marker` perfectly predicts `event`): `eta`/`mu` clipping makes IRLS
     reach a stable fixed point once every affected row saturates the clip bound,
-    rather than diverge. `v6core.glm.local_binomial_sums` counts clipped rows
-    (`n_clipped`); `core.build_result` turns a nonzero count into a clear warning. Empirically confirmed by hand (see git history / commit message) before writing the
-    test, not guessed at -- worth doing the same for Cox's analogous risk, if it has
-    one.
-  - 249 tests total, repo-wide.
-- `packages/v6core/` now has twelve modules: `envelope`, `provenance`, `coerce`,
+    rather than diverge; `v6core.glm.local_binomial_sums` counts clipped rows
+    (`n_clipped`), `core.build_result` turns a nonzero count into a warning
+    ("check for separation", not "this fit is wrong" -- confirmed by a three-point
+    coefficient sweep, there's no clean statistic that separates quasi-separation
+    from a legitimately strong real predictor).
+  - Increment 2 (ADMM) new this session:
+    - **`v6core.standardize`** (new module): federated mean/std covariate
+      standardization (`local_sums`/`combine_sums`) with coefficient back-transform
+      (`unstandardize_coefficients`) -- mirrors the legacy `coxph`'s pattern exactly
+      (zero-variance columns floor `scale=1`, not divide-by-~0).
+    - **`v6core.iteration.run_admm_iteration`**, a second driver alongside
+      `run_iteration`, built on `fan_out`'s existing (previously unused)
+      per-organization-kwargs support -- every organization needs its own dual
+      variable `u_i` and previous iterate `x_i` each round, which doesn't fit
+      `run_iteration`'s single-shared-state signature. Consensus math
+      (`soft_threshold`/`admm_z_update`/`admm_dual_update`/`admm_residuals`, Boyd et
+      al. 2011 §3.3) lives there too, family-agnostic like the rest of
+      `v6core.iteration`.
+    - **`v6core.glm.binomial_admm_x_update`**: the one family-specific ADMM piece,
+      each organization's local penalized fit solved by BFGS
+      (`scipy.optimize.minimize`) on a fully vectorized objective/gradient.
+    - **`v6core.inference.coefficient_table`'s `penalized` branch**: reports only
+      `estimate`/`exp_estimate`, leaves everything else `null` -- its first real
+      consumer.
+    - Standardization mean/std are recomputed every round from whichever
+      organizations are still live in `per_org_state` (derived inside `kwargs_fn`,
+      called fresh each round) -- a mid-fit `restart_without` drop is handled with
+      *no* special-casing, unlike the evaluation pass's fixed sums, which needed the
+      same explicit recompute-on-drop fix `poisson_regression` needed for IRLS.
+    - Verified against the pooled solution's KKT stationarity conditions rather than
+      an external L1 solver (sklearn isn't a dependency here, and its liblinear
+      solver has its own intercept-penalization quirks). **Caught by the advisor,
+      not by first-pass testing: the first version of this check ran on a single
+      organization, where ADMM's consensus machinery degenerates** (`z` just tracks
+      the one local `x`, `u` stays near 0) and can't catch a bug in the
+      cross-organization `n_total` scaling or mean/std combine. Fixed by running it
+      across a 3-organization shard instead -- still passed, confirming consensus is
+      genuinely correct, not trivially correct. If you add a similar
+      equals-pooled-style check for `cox_regression`, shard it from the start.
+  - 286 tests total, repo-wide (up from 249 after increment 1).
+- `packages/v6core/` now has thirteen modules: `envelope`, `provenance`, `coerce`,
   `spec`, `participation`, `params`, `privacy`, `serialization`, `glm`, `inference`,
-  `iteration` (from earlier sessions), unchanged this session except for the binomial
-  additions above. Still not written: `standardize`, `survival`, `evaluation`, `split`
-  — `standardize` is next (needed for `logistic_regression`'s ADMM increment), the rest
-  wait for `kaplan_meier`/`cox_regression`, same "prove it against a real consumer"
-  rule that's held for every module so far.
+  `iteration`, and **`standardize`** (new this session). Still not written:
+  `survival`, `evaluation`, `split` — those wait for `kaplan_meier`/`cox_regression`,
+  same "prove it against a real consumer" rule that's held for every module so far.
 - `dev-network/` and `runner/` (`v6run`) are unchanged from earlier sessions (still
   working, still checked against `ideal4omop-poc/real-network`'s real-deployment
   requirements — see that section below, still accurate).
@@ -74,94 +109,47 @@ this round so you don't have to re-discover them.
   make net-up` for the fault-injection one) — or `make net-reset` if `net-up` fails
   with `UNIQUE constraint failed: organization.name` (see **Other known traps** below,
   it's a known one, not a new bug — it happened again this session too, from the
-  previous session's state; `net-reset` fixed it immediately).
+  previous session's state; `net-reset` fixed it immediately). Prefer `make net-reset`
+  over `make net-up` outright when switching scenarios or picking this up cold — it's
+  what actually cleared the stale state this time, `net-up` alone 500'd on the
+  reimport.
 - `ruff format --check` / `ruff check` / `ty check` are all clean repo-wide. Keep them
   that way — `make lint` before every commit.
 
-## Suggested next step: `logistic_regression`'s ADMM increment, then survival
+## Suggested next step: survival (`kaplan_meier`, then `cox_regression`)
 
 AGENTS.md §3.4 and §14 specify what goes where and what to carry over from the legacy
 code — don't re-derive that. The order from previous handoffs still holds:
 
 1. ~~`v6core.glm` + `linear_regression`~~ **Done.**
 2. ~~`v6core.iteration` + `poisson_regression`~~ **Done.**
-3. **`logistic_regression`, increment 1 (IRLS, `l1_penalty == 0`)** ~~**Done this
-   session.**~~ Increment 2, the ADMM path (`l1_penalty > 0`, absorbing
-   `admm_logistic_regression`), is next. It was deliberately *not* bundled with
-   increment 1 -- shipping a selectable-but-unwired `l1_penalty` param now would repeat
-   the exact mistake `poisson_regression`'s `on_node_failure="restart_without"` almost
-   shipped as (untested until a review caught it). The user still never chooses IRLS
-   vs. ADMM directly; `fit.method` reports which ran, decided by whether `l1_penalty >
-   0`.
-   - **`v6core.standardize`** (new module, not yet written): federated mean/std
-     covariate standardization with intercept back-transform. ADMM needs covariates on
-     a comparable scale for the L1 penalty to be scale-invariant and for the per-node
-     BFGS solve to be numerically stable; IRLS doesn't standardize (relies on
-     `v6core.inference.condition_number_warning` instead), so this is ADMM-only. The
-     intercept back-transform formula: `beta_raw[1:] = beta_std[1:] / scale`,
-     `beta_raw[0] = beta_std[0] - beta_raw[1:] @ mean` -- cross-checked against the
-     legacy `coxph`'s covariate standardization (`beta = beta_std / scale_vec`, no
-     intercept since Cox has none), and a zero-variance covariate should keep
-     `scale=1` (not divide by ~0) the same way `coxph` does
-     (`scale.where(s > 1e-8, 1.0)`).
-   - **A second driver function in `v6core.iteration`** (not a second module -- same
-     "iteration" concept, a different round shape), e.g. `run_admm_iteration`:
-     `fan_out`'s existing `per_org_kwargs` parameter is exactly what ADMM needs (each
-     organization gets a different `u_i`/`x_prev_i`) and `run_iteration` never uses it
-     (every IRLS round sends identical `kwargs` to every org) -- don't force ADMM
-     through `run_iteration`'s single-shared-state signature. ADMM's state is richer
-     (a global `z` plus per-organization `x_i`/`u_i`), and Boyd's primal/dual residual
-     criterion is a two-threshold test, not one delta vs. one tolerance -- let the
-     caller's `aggregate_fn` decide `converged` directly (return it as a field) rather
-     than make the driver reimplement Boyd's formula generically.
-   - **Two risks specific to this increment, flagged in advance so they don't surprise
-     whoever picks this up:**
-     - The **invariance test and the equals-pooled test are different things.**
-       Rescaling a covariate must leave the *unpenalized* (IRLS) path's raw-scale
-       coefficients invariant (mirror `coxph`'s `test_standardization.py`). ADMM/L1 is
-       deliberately *not* scale-invariant -- its correctness test is
-       federated-ADMM-equals-pooled-L1, a different comparison. Don't conflate them in
-       one test.
-     - **Lock the pooled L1 reference and the `l1_penalty`↔penalty-strength
-       parameterization before writing that test.** The legacy ADMM scales the loss by
-       `-2/N` and the penalty by `lambda_`; mapping that onto `statsmodels`'
-       `fit_regularized(alpha=...)` or sklearn's `C` is fiddly enough that getting it
-       wrong looks like a convergence-tolerance bug, not a parameterization mismatch.
-       Pin the mapping first, in writing, then write the test.
-   - With `l1_penalty > 0`: `std_error`/`p_value`/CIs are `null` with a warning
-     ("classical SEs aren't valid for penalised fits") -- `v6core.inference.
-     coefficient_table` needs an all-null-but-estimate path for this, its first real
-     consumer. `aic`/`overall_test` are `null` too (the effective degrees of freedom
-     under L1 are ill-defined) -- but keep `estimate`/`exp_estimate`/`deviance`/
-     `null_deviance`/`log_likelihood` (plain function evaluations, not inferential
-     statistics they're `null`-ed alongside). The post-convergence raw-scale
-     evaluation pass (reusing `v6core.glm.local_binomial_sums` at the final
-     back-transformed beta, the same way increment 1 computes final diagnostics) gives
-     you an `X'WX` -- don't accidentally compute SE from it anyway.
-   - Restart-from-scratch on a mid-run `restart_without` drop costs far more for ADMM
-     (tens-to-hundreds of rounds) than IRLS (~5-10) -- it's spec-mandated (§7.3)
-     regardless, just don't be surprised by it.
-   - `v6core.evaluation` (binned AUC/ROC/calibration from §8.3) replaces the legacy
-     ADMM's per-patient prediction collection — needed once `evaluate: true` is
-     supported; could ship as a fast-follow if it meaningfully delays the rest.
+3. ~~`logistic_regression`, increment 1 (IRLS) and increment 2 (ADMM)~~ **Done, both
+   increments.** See "Where things stand" above for what each one added. The legacy
+   `admm_logistic_regression` is now fully absorbed; its sibling `logistic_regression`
+   (FedAvg) stays retired, don't port it.
 4. **`v6core.survival` + `kaplan_meier`** — binned risk/event counts, shared
    time-binning and risk-set-guard code the Cox port also needs.
 5. **`cox_regression`** last — ported from legacy `coxph` as-is per §8.1's exception,
    needs a regression test against the legacy `coxph` output (only possible once it
-   exists to compare against).
+   exists to compare against). `coxph`'s `test_standardization.py` invariance-test
+   pattern now has two precedents to mirror: `logistic_regression`'s IRLS path
+   (rescaling a covariate must leave raw-scale coefficients invariant, not just a
+   post-hoc check — `v6core.standardize` already exists for this) — don't confuse it
+   with an ADMM/L1-style equals-pooled check if Cox ever grows a penalized variant;
+   those are different properties (see the KKT-sharding gotcha below for why pooled
+   checks need more than one organization to mean anything).
 
-Use subagents for genuinely independent pieces (IRLS/ADMM math vs. datavalgen schema
+Use subagents for genuinely independent pieces (survival math vs. datavalgen schema
 work vs. docs can run in parallel once the params/output shape is locked). Don't
 delegate the *design* decisions (which checks move from legacy central-only to
-per-node, what the params model looks like, whether ADMM gets its own driver function)
-— do those yourself per AGENTS.md §13's checklist, then delegate implementation.
-`logistic_regression`'s IRLS increment turned out just as tightly coupled as
-`poisson_regression` was (same reason: driver → GLM math → algorithm package, each
-depending on the previous one's exact interface) and was faster to do directly than to
-coordinate subagents across it. The ADMM increment may genuinely parallelize better
-once `v6core.standardize` and the new driver function exist and their interfaces are
-locked -- the per-node BFGS math, the z-update math, and the algorithm package's
-plumbing are more independent of each other than IRLS's pieces were.
+per-node, what the params model looks like, what a new driver function's interface
+looks like) — do those yourself per AGENTS.md §13's checklist, then delegate
+implementation. Both `logistic_regression` increments turned out tightly coupled
+end-to-end (driver → GLM math → algorithm package, each depending on the previous
+one's exact interface) and were faster to do directly than to coordinate subagents
+across; expect the same for `kaplan_meier`/`cox_regression`'s core survival math, but
+the surrounding plumbing (params model, docs, example studies) parallelizes fine once
+that interface is locked.
 
 ## New gotchas (found this session, on top of the ones below)
 
@@ -324,7 +312,8 @@ anything other than the dev network, check these:
 - Docker-in-CI for `make smoke` (standing up the full multi-container dev network
   inside a GitHub Actions job) is tracked but not investigated — see AGENTS.md §15.
   `make smoke` has only ever been run manually against the live dev network so far
-  (for all three images, both scenarios).
+  (for all four images, both scenarios — `logistic_regression`'s run now covers both
+  its example studies, IRLS and ADMM, per push).
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.
@@ -332,13 +321,13 @@ anything other than the dev network, check these:
 ## Useful reference material (not part of this repo)
 
 - `/home/dev/source/public/work/v6-infrastructure-sh/algorithms` — the legacy
-  algorithms being ported (§14's subject); `admm_logistic_regression/` is the reference
-  for the next port (the ADMM increment above) -- its sibling `logistic_regression/`
-  (FedAvg) is retired, don't port.
+  algorithms being ported (§14's subject); `admm_logistic_regression/` was the
+  reference for `logistic_regression`'s ADMM increment (now done) -- its sibling
+  `logistic_regression/` (FedAvg) is retired, don't port. `coxph/` is next.
 - `/home/dev/source/public/work/v6-infrastructure-sh/algorithms/coxph/
-  test_standardization.py` — the invariance-test pattern to mirror for
-  `logistic_regression`'s *unpenalized* path once `v6core.standardize` exists (not the
-  ADMM/L1 path, which is deliberately not scale-invariant -- see above).
+  test_standardization.py` — the invariance-test pattern already mirrored for
+  `logistic_regression`'s IRLS path (`v6core.standardize` exists now); check it again
+  for `cox_regression` itself, since Cox has no intercept to back-transform around.
 - `/home/dev/source/public/work/v6-glm` — MDW's existing GLM prior art (a different
   architecture: `statsmodels`/`formulaic`-based, one `glm()` entrypoint behind a
   `family` string param, not the one-image-per-analysis model this repo uses) — useful

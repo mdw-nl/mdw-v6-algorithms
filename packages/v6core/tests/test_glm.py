@@ -2,6 +2,8 @@ import numpy as np
 import pytest
 
 from v6core.glm import (
+    _binomial_admm_objective_and_grad,
+    binomial_admm_x_update,
     binomial_covariance,
     binomial_null_model,
     build_design_matrix,
@@ -309,3 +311,69 @@ class TestBinomial:
         xtwx = np.eye(2) * 4.0
         cov = binomial_covariance(xtwx)
         assert np.allclose(cov, np.eye(2) * 0.25)
+
+
+class TestBinomialAdmm:
+    def test_objective_gradient_matches_finite_differences(self):
+        rng = np.random.default_rng(0)
+        X = build_design_matrix(rng.normal(size=(30, 2)))
+        y = (rng.uniform(size=30) < 0.4).astype(float)
+        z = np.array([0.1, -0.2, 0.3])
+        u = np.array([0.05, 0.0, -0.1])
+        x = np.array([0.2, 0.1, -0.3])
+        rho, n_total = 2.0, 30
+
+        _, analytic_grad = _binomial_admm_objective_and_grad(x, X, y, z, u, rho, n_total)
+
+        eps = 1e-6
+        numeric_grad = np.zeros_like(x)
+        for i in range(len(x)):
+            x_plus, x_minus = x.copy(), x.copy()
+            x_plus[i] += eps
+            x_minus[i] -= eps
+            v_plus, _ = _binomial_admm_objective_and_grad(x_plus, X, y, z, u, rho, n_total)
+            v_minus, _ = _binomial_admm_objective_and_grad(x_minus, X, y, z, u, rho, n_total)
+            numeric_grad[i] = (v_plus - v_minus) / (2 * eps)
+
+        assert analytic_grad == pytest.approx(numeric_grad, abs=1e-4)
+
+    def test_x_update_with_zero_penalty_and_z_equal_x_prev_recovers_unpenalized_mle(self):
+        # rho -> effectively irrelevant when z=u=0 and the quadratic term is the only
+        # thing tying x to z: with u=0, z=x_prev=0, a tiny rho barely regularizes, so
+        # the X-update should land close to the plain (unstandardized-equivalent)
+        # logistic MLE recovered by IRLS on the same data.
+        rng = np.random.default_rng(0)
+        X_raw = rng.normal(size=(2000, 1))
+        true_beta = np.array([0.3, 1.2])
+        p = 1.0 / (1.0 + np.exp(-(true_beta[0] + true_beta[1] * X_raw[:, 0])))
+        y = (rng.uniform(size=2000) < p).astype(float)
+        X = build_design_matrix(X_raw)
+
+        z = np.zeros(2)
+        u = np.zeros(2)
+        x_new = binomial_admm_x_update(X, y, z, u, rho=1e-6, n_total=2000, x_prev=np.zeros(2))
+
+        # IRLS reference (unpenalized, same data) via local_binomial_sums/fit_binomial_round.
+        beta = np.zeros(2)
+        for _ in range(25):
+            stats = local_binomial_sums(X, y, beta)
+            xtwx_sum, xtwz_sum, _, _, _, _ = sum_binomial_sums([stats], n_params=2)
+            beta_new, delta = fit_binomial_round(xtwx_sum, xtwz_sum, beta)
+            beta = beta_new
+            if delta <= 1e-10:
+                break
+
+        assert x_new == pytest.approx(beta, abs=1e-2)
+
+    def test_x_update_pulls_toward_z_as_rho_grows(self):
+        rng = np.random.default_rng(1)
+        X = build_design_matrix(rng.normal(size=(200, 1)))
+        y = (rng.uniform(size=200) < 0.5).astype(float)
+        z = np.array([5.0, -5.0])  # far from any reasonable MLE
+        u = np.zeros(2)
+
+        x_loose = binomial_admm_x_update(X, y, z, u, rho=1e-4, n_total=200, x_prev=np.zeros(2))
+        x_tight = binomial_admm_x_update(X, y, z, u, rho=1e4, n_total=200, x_prev=np.zeros(2))
+
+        # A much larger rho should pull the local solution much closer to z.
+        assert np.linalg.norm(x_tight - z) < np.linalg.norm(x_loose - z)

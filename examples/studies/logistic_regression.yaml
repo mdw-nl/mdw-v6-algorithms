@@ -8,7 +8,7 @@ profile: dev
 collaboration: mdw-dev
 initiating_org: alpha
 algorithm: logistic_regression
-version: 0.1.0
+version: 0.2.0
 image: localhost:5151/logistic_regression:dev
 params:
   predictor_cols: [age]

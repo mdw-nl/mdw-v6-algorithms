@@ -85,11 +85,12 @@ def condition_number_warning(
 
 def coefficient_table(
     beta: np.ndarray,
-    se: np.ndarray,
+    se: np.ndarray | None,
     term_names: list[str],
     *,
     df_residual: int | None,
     exp_fields: bool = False,
+    penalized: bool = False,
 ) -> list[dict]:
     """The §9.3 `coefficients` list.
 
@@ -97,7 +98,36 @@ def coefficient_table(
     the data, as gaussian regression does), z otherwise (every family with a fixed
     dispersion of 1). `exp_fields` fills in `exp_estimate`/`exp_ci_lower`/
     `exp_ci_upper` for a log/logit link; they're `None` for an identity link.
+
+    `penalized=True` (an L1-penalized fit, e.g. `logistic_regression`'s ADMM path)
+    reports only `estimate`/`exp_estimate` -- `std_error`/`statistic`/`p_value`/
+    `ci_lower`/`ci_upper`/`exp_ci_lower`/`exp_ci_upper` are all `None`, because
+    classical standard errors aren't valid for a penalized fit (AGENTS.md §3.4). `se`
+    is ignored (accepts `None`) in that case.
     """
+    with np.errstate(over="ignore"):
+        exp_beta = np.exp(beta)
+
+    if penalized:
+        rows = []
+        for i, term in enumerate(term_names):
+            rows.append(
+                {
+                    "term": term,
+                    "estimate": float(beta[i]),
+                    "std_error": None,
+                    "statistic": None,
+                    "p_value": None,
+                    "ci_lower": None,
+                    "ci_upper": None,
+                    "exp_estimate": float(exp_beta[i]) if exp_fields else None,
+                    "exp_ci_lower": None,
+                    "exp_ci_upper": None,
+                }
+            )
+        return rows
+
+    assert se is not None, "'se' is required unless penalized=True"
     with np.errstate(divide="ignore", invalid="ignore"):
         statistic = np.divide(beta, se, out=np.zeros_like(beta), where=se > 0)
 
@@ -117,7 +147,6 @@ def coefficient_table(
     # silence the resulting (expected, harmless) numpy warning rather than let it leak
     # into node logs.
     with np.errstate(over="ignore"):
-        exp_beta = np.exp(beta)
         exp_ci_lower = np.exp(ci_lower)
         exp_ci_upper = np.exp(ci_upper)
 

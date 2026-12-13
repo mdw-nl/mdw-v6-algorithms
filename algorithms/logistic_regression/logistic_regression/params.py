@@ -4,10 +4,13 @@ Single source of truth: this model is what `central()` validates requests agains
 what `make store-json` will read to generate `algorithm.json`, and what the runner
 validates a study file against before creating a task.
 
-Increment 1 only: the `l1_penalty == 0` (IRLS) path. `l1_penalty`/`admm_rho`/
-`admm_relaxation` are added once the ADMM path lands (AGENTS.md §3.4) -- shipping them
-now, unwired, would repeat exactly the "selectable but untested" mistake
-`poisson_regression`'s `on_node_failure="restart_without"` almost shipped as.
+`l1_penalty` (default 0) selects the method: `0` is IRLS (increment 1), `> 0` is ADMM
+(increment 2, absorbing the legacy `admm_logistic_regression`). The user never
+chooses the method directly -- `fit.method` in the output reports which one ran.
+`admm_rho`/`admm_relaxation`/`admm_max_iterations`/`admm_abs_tol`/`admm_rel_tol` are
+only used when `l1_penalty > 0`; `max_iterations`/`tolerance` are only used when it's
+`0` (IRLS and ADMM have genuinely different convergence criteria -- see their own
+descriptions).
 """
 
 from typing import Any
@@ -69,9 +72,73 @@ class LogisticRegressionParams(V6Params):
             "fewer events."
         ),
     )
-    max_iterations: int = Field(default=25, ge=1, description="Maximum IRLS iterations.")
+    l1_penalty: float = Field(
+        default=0.0,
+        ge=0,
+        description=(
+            "L1 penalty strength. 0 (default) fits by IRLS with no penalty, reporting the usual "
+            "standard errors/p-values/CIs. Above 0 fits by ADMM instead (tens-to-hundreds of "
+            "rounds, not IRLS's ~5-10): 'std_error'/'p_value'/'ci_lower'/'ci_upper' are then null "
+            "(classical standard errors aren't valid for a penalized fit), and so are "
+            "'fit.aic'/'fit.overall_test' (the effective degrees of freedom under L1 are "
+            "ill-defined) -- 'estimate'/'exp_estimate'/'fit.deviance'/'fit.null_deviance'/"
+            "'fit.log_likelihood' are still reported (plain function evaluations, not inferential "
+            "statistics). Same scale as the legacy 'lambda_': applied to "
+            "`(-2/n) * deviance + l1_penalty * sum(abs(coefficient))` over every non-intercept "
+            "coefficient."
+        ),
+    )
+    admm_rho: float = Field(
+        default=3.0,
+        gt=0,
+        description=(
+            "ADMM consensus penalty strength (only used when 'l1_penalty' > 0). Leave unset for "
+            "the recommended default; raising it tightens consensus agreement across "
+            "organizations at the cost of slower per-round progress."
+        ),
+    )
+    admm_relaxation: float = Field(
+        default=1.4,
+        gt=0,
+        description=(
+            "ADMM over-relaxation parameter (only used when 'l1_penalty' > 0), typically in "
+            "[1.0, 1.8]. Leave unset for the recommended default."
+        ),
+    )
+    admm_max_iterations: int = Field(
+        default=1000,
+        ge=1,
+        description=(
+            "Maximum ADMM rounds (only used when 'l1_penalty' > 0). ADMM needs tens-to-hundreds "
+            "of rounds to converge, unlike IRLS's 'max_iterations' -- each round costs a vantage6 "
+            "task cycle on every node, so this is deliberately a much larger budget."
+        ),
+    )
+    admm_abs_tol: float = Field(
+        default=1e-6,
+        gt=0,
+        description=(
+            "ADMM absolute convergence tolerance (only used when 'l1_penalty' > 0), part of "
+            "Boyd's primal/dual residual stopping criterion -- unrelated to 'tolerance' (IRLS's "
+            "single coefficient-change threshold)."
+        ),
+    )
+    admm_rel_tol: float = Field(
+        default=1e-4,
+        gt=0,
+        description=(
+            "ADMM relative convergence tolerance (only used when 'l1_penalty' > 0); see 'admm_abs_tol'."
+        ),
+    )
+    max_iterations: int = Field(
+        default=25, ge=1, description="Maximum IRLS iterations (only used when 'l1_penalty' == 0)."
+    )
     tolerance: float = Field(
-        default=1e-8, gt=0, description="IRLS convergence tolerance on the largest coefficient change."
+        default=1e-8,
+        gt=0,
+        description=(
+            "IRLS convergence tolerance on the largest coefficient change (only used when 'l1_penalty' == 0)."
+        ),
     )
     on_node_failure: str = Field(
         default="abort",

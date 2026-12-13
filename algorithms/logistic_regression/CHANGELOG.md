@@ -4,6 +4,60 @@ All notable changes to `logistic_regression` are documented here. Versioning is
 per-image semver (AGENTS.md §11): a breaking change to params or output shape is a
 major bump.
 
+## 0.2.0 - 2026-12-13
+
+Increment 2 of 2 (AGENTS.md §3.4): adds the ADMM path (`l1_penalty > 0`), absorbing
+the legacy `admm_logistic_regression` into this image as promised in 0.1.0's "Not
+included".
+
+### Added
+- `l1_penalty`/`admm_rho`/`admm_relaxation`/`admm_max_iterations`/`admm_abs_tol`/
+  `admm_rel_tol` params. `l1_penalty == 0` (default) is unchanged (IRLS); `l1_penalty
+  > 0` routes to ADMM -- the user never picks the method, `fit.method` reports which
+  one ran.
+- `v6core.standardize`: federated mean/std covariate standardization
+  (`local_sums`/`combine_sums`) with coefficient back-transform
+  (`unstandardize_coefficients`), needed because ADMM's L1 penalty must be
+  scale-invariant, unlike IRLS which only warns on ill-conditioning. Standardization
+  sums are recomputed from whichever organizations are still live every round, so a
+  mid-fit `restart_without` drop is handled with no special-casing.
+- `v6core.iteration`: ADMM's consensus math (`soft_threshold`, `admm_z_update`,
+  `admm_dual_update`, `admm_residuals` -- Boyd et al. 2011 §3.3's primal/dual
+  stopping criterion) and `run_admm_iteration`, a second driver alongside
+  `run_iteration` built on `fan_out`'s existing (previously unused) per-organization
+  kwargs support, since every organization needs its own dual variable and previous
+  iterate each round -- ADMM's round shape doesn't fit `run_iteration`'s single
+  shared-state design.
+- `v6core.glm.binomial_admm_x_update`: each organization's local penalized logistic
+  fit tied to the global consensus `z` by a quadratic term, solved by BFGS
+  (`scipy.optimize.minimize`) on a fully vectorized objective/gradient -- no per-row
+  Python loop, unlike the legacy ADMM's local solve (AGENTS.md §12/§14).
+- `v6core.inference.coefficient_table`'s `penalized` branch: under ADMM, reports only
+  `estimate`/`exp_estimate` and leaves `std_error`/`statistic`/`p_value`/`ci_lower`/
+  `ci_upper`/`exp_ci_lower`/`exp_ci_upper` `null` -- classical standard errors aren't
+  valid for an L1-penalized fit. `fit.aic`/`fit.overall_test` are `null` for the same
+  reason (the effective degrees of freedom under L1 are ill-defined);
+  `fit.deviance`/`fit.null_deviance`/`fit.log_likelihood` are still reported (plain
+  function evaluations).
+- `examples/studies/logistic_regression_admm.yaml`: a second example study with
+  `l1_penalty > 0`, so `make smoke IMAGE=logistic_regression` exercises both paths.
+
+### Verification
+- `tests/test_entrypoints.py::TestAdmmEqualsPooledL1` checks the converged ADMM fit
+  against the pooled objective's KKT stationarity conditions directly (not an
+  external L1 solver -- sklearn isn't a dependency here, and its liblinear solver has
+  its own intercept-penalization quirks that would be easy to mistake for a
+  convergence bug), run across a 3-organization shard rather than a single node: on
+  one organization, consensus degenerates (`z` just tracks the one local `x`, `u`
+  stays near 0), which would hide a bug in the cross-organization `n_total` scaling or
+  mean/std combine.
+- Also covers rescaling invariance after back-transform, brackets against the IRLS
+  solution (`l1_penalty -> 1e-8`) and a fully-zeroed coefficient (`l1_penalty = 10`),
+  and ADMM's own `restart_without` evaluation-pass-recompute regression test (the
+  standardization recompute is automatic by construction; the one remaining
+  recompute-on-drop risk is the post-convergence evaluation pass's fixed sums, same
+  bug class as 0.1.0's IRLS fix).
+
 ## 0.1.0 - 2026-12-13
 
 Initial release: increment 1 of 2 (AGENTS.md §3.4) -- the `l1_penalty == 0` (IRLS)

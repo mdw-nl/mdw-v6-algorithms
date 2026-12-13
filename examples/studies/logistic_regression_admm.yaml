@@ -1,0 +1,25 @@
+# Runs against the dev network (AGENTS.md §9.5): `uv run v6run run
+# examples/studies/logistic_regression_admm.yaml`.
+#
+# Same image and algorithm as `logistic_regression.yaml`, but with `l1_penalty > 0` so
+# `central()` routes through ADMM instead of IRLS (AGENTS.md §3.4) -- `make smoke
+# IMAGE=logistic_regression` runs both studies, so this is what exercises the ADMM
+# path against a live dev network.
+#
+# `image` pins this to the locally pushed dev build (`make push-local
+# IMAGE=logistic_regression`) rather than a released semver tag -- once this image has
+# a real release, drop `image` and bump `version` instead.
+profile: dev
+collaboration: mdw-dev
+initiating_org: alpha
+algorithm: logistic_regression
+version: 0.2.0
+image: localhost:5151/logistic_regression:dev
+params:
+  predictor_cols: [age]
+  outcome_col: event
+  l1_penalty: 0.05
+  admm_max_iterations: 2000
+  min_organizations: 1
+  timeout_s: 120
+output: results/logistic_regression_admm

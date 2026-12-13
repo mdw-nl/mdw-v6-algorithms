@@ -79,6 +79,30 @@ def test_coefficient_table_exp_fields_for_log_link():
     assert rows[0]["exp_estimate"] == pytest.approx(1.0)
 
 
+def test_coefficient_table_penalized_reports_only_estimate():
+    beta = np.array([0.5, 0.0])
+    rows = coefficient_table(beta, None, ["Intercept", "x"], df_residual=None, penalized=True)
+
+    assert rows[0]["estimate"] == pytest.approx(0.5)
+    assert rows[1]["estimate"] == pytest.approx(0.0)
+    for row in rows:
+        assert row["std_error"] is None
+        assert row["statistic"] is None
+        assert row["p_value"] is None
+        assert row["ci_lower"] is None
+        assert row["ci_upper"] is None
+        assert row["exp_ci_lower"] is None
+        assert row["exp_ci_upper"] is None
+
+
+def test_coefficient_table_penalized_still_fills_exp_estimate_when_requested():
+    beta = np.array([1.0])
+    rows = coefficient_table(beta, None, ["x"], df_residual=None, penalized=True, exp_fields=True)
+
+    assert rows[0]["exp_estimate"] == pytest.approx(np.exp(1.0))
+    assert rows[0]["exp_ci_lower"] is None
+
+
 def test_overall_f_test_no_predictors_returns_nulls():
     result = overall_f_test(rss=10.0, tss=10.0, n_predictors=0, df_residual=5)
     assert result["statistic"] is None

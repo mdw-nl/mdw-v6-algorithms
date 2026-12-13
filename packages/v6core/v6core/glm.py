@@ -16,13 +16,20 @@ Binomial (logit link, `Var(y) = mu*(1-mu)`) is `logistic_regression`'s `l1_penal
 path (IRLS, reusing `v6core.iteration.run_iteration` exactly like Poisson). Every
 observation is binary (0/1), so the saturated model's log-likelihood contribution is
 always exactly 0 -- `deviance = -2 * loglik` with no `y*log(y/mu)` term to guard against
-`log(0)`, unlike Poisson's null-model deviance. The ADMM path (`l1_penalty > 0`) is added
-once `logistic_regression` needs it.
+`log(0)`, unlike Poisson's null-model deviance.
+
+`binomial_admm_x_update` is the `l1_penalty > 0` path's per-organization local solve
+(AGENTS.md §3.2/§14's "per-row Python gradient loop" fix: both the objective and its
+gradient here are fully vectorised). It's the only family-specific piece of ADMM --
+the consensus math around it (the Z-update, dual update, convergence residuals,
+`v6core.iteration.run_admm_iteration` itself) is family-agnostic and lives in
+`v6core.iteration` instead.
 """
 
 import math
 
 import numpy as np
+from scipy.optimize import minimize
 from scipy.special import gammaln
 
 from v6core.inference import InferenceError, check_rank, safe_inverse, safe_solve
@@ -428,3 +435,58 @@ def binomial_covariance(xtwx_final: np.ndarray) -> np.ndarray:
     dispersion scaling (binomial's dispersion is fixed at 1, same reasoning as
     Poisson)."""
     return safe_inverse(xtwx_final)
+
+
+def _binomial_admm_objective_and_grad(
+    x: np.ndarray, X: np.ndarray, y: np.ndarray, z: np.ndarray, u: np.ndarray, rho: float, n_total: int
+) -> tuple[float, np.ndarray]:
+    """The local ADMM X-update objective (scaled logistic deviance plus the quadratic
+    consensus penalty) and its gradient, both fully vectorised.
+
+    `n_total` is the *pooled* row count across every qualifying organization, not just
+    this one -- scaling every organization's local loss by `-2/n_total` (not its own
+    local row count) is what makes the sum of every organization's local objective
+    equal the pooled deviance, the same convention the legacy ADMM used.
+    """
+    eta = np.clip(X @ x, -BINOMIAL_ETA_CLIP, BINOMIAL_ETA_CLIP)
+    mu = 1.0 / (1.0 + np.exp(-eta))
+    mu_safe = np.clip(mu, MU_EPS, 1.0 - MU_EPS)
+
+    loglik = np.sum(y * np.log(mu_safe) + (1.0 - y) * np.log(1.0 - mu_safe))
+    diff = x - z + u
+    value = (-2.0 / n_total) * loglik + 0.5 * rho * np.dot(diff, diff)
+
+    grad_loss = (-2.0 / n_total) * (X.T @ (y - mu_safe))
+    grad_quad = rho * diff
+    return float(value), grad_loss + grad_quad
+
+
+def binomial_admm_x_update(
+    X: np.ndarray,
+    y: np.ndarray,
+    z: np.ndarray,
+    u: np.ndarray,
+    rho: float,
+    n_total: int,
+    x_prev: np.ndarray | list[float],
+) -> np.ndarray:
+    """One organization's local ADMM round: minimize this organization's share of the
+    pooled logistic deviance plus the quadratic penalty tying its local `x` to the
+    shared consensus `z` (AGENTS.md §3.2/§14's "ADMM: Boyd primal/dual convergence
+    criterion and the L1 z-update" -- this is the X-update half of that).
+
+    `X` must already be standardized (`v6core.standardize`) -- the L1 penalty applied
+    centrally to `z` is only scale-invariant if every organization's local `x` is on
+    the same standardized scale. `x_prev` (accepted as a plain list too: it crosses
+    the wire as JSON, same reason as `local_poisson_sums`'s `beta`) is this
+    organization's previous round's solution, used as the BFGS warm start.
+    """
+    x_prev_arr = np.asarray(x_prev, dtype=float)
+    result = minimize(
+        _binomial_admm_objective_and_grad,
+        x0=x_prev_arr,
+        args=(X, y, z, u, float(rho), int(n_total)),
+        jac=True,
+        method="BFGS",
+    )
+    return result.x

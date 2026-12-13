@@ -16,7 +16,7 @@ it tracks current status, the recommended next step, and gotchas already discove
 |---|---|---|
 | `descriptive_statistics` | done | Per-node sufficient statistics, combined centrally to the exact pooled value |
 | `linear_regression` | done | `v6core.glm`, gaussian family (converges in one round) |
-| `logistic_regression` | increment 1 of 2 (IRLS only) | `v6core.glm`, binomial family (IRLS); ADMM (`l1_penalty > 0`) is increment 2 |
+| `logistic_regression` | done | `v6core.glm`, binomial family: IRLS (`l1_penalty == 0`) or ADMM consensus optimization (`l1_penalty > 0`) |
 | `poisson_regression` | done | `v6core.glm` + `v6core.iteration`, Poisson family (IRLS), optional `exposure_col` offset |
 | `kaplan_meier` | not yet ported | Binned risk/event counts |
 | `cox_regression` | not yet ported | Pooled Newton-Raphson (ported as-is from the legacy `coxph`) |
@@ -52,9 +52,8 @@ docker/              # the shared base image every algorithm image builds from
 
 ## Status / known gaps
 
-- `descriptive_statistics`, `linear_regression` and `poisson_regression` are ported;
-  `logistic_regression` has its IRLS (`l1_penalty == 0`) path done, with the ADMM
-  (`l1_penalty > 0`) path tracked as a second increment. `kaplan_meier` and
+- `descriptive_statistics`, `linear_regression`, `poisson_regression` and
+  `logistic_regression` (both its IRLS and ADMM paths) are ported. `kaplan_meier` and
   `cox_regression` are tracked follow-up work.
 - The dev network's algorithm store couldn't be validated in every environment (see
   [`dev-network/README.md`](dev-network/README.md)) — the rest of the network (server,

@@ -148,78 +148,82 @@ def test_kaplan_meier_curve_ci_bounds_are_clamped_to_valid_probability_range():
         assert 0.0 <= point["ci_lower"] <= point["survival"] <= point["ci_upper"] <= 1.0
 
 
-class TestApplyRiskSetGuard:
-    def test_default_min_change_of_one_never_holds(self):
-        n_risk = np.array([10, 9, 7, 4])
-        n_events = np.array([1, 2, 3, 4])
-        out_risk, out_events, stats = apply_risk_set_guard(
-            n_risk, n_events, min_change=1, max_held_event_fraction=None
-        )
-        assert stats["steps_held"] == 0
-        np.testing.assert_array_equal(out_risk, n_risk)
-        np.testing.assert_array_equal(out_events, n_events)
+def test_apply_risk_set_guard_default_min_change_of_one_never_holds():
+    n_risk = np.array([10, 9, 7, 4])
+    n_events = np.array([1, 2, 3, 4])
+    out_risk, out_events, stats = apply_risk_set_guard(
+        n_risk, n_events, min_change=1, max_held_event_fraction=None
+    )
+    assert stats["steps_held"] == 0
+    np.testing.assert_array_equal(out_risk, n_risk)
+    np.testing.assert_array_equal(out_events, n_events)
 
-    def test_single_departure_is_held_and_its_events_fold_forward(self):
-        # 10 -> 9 at-risk is exactly one departure; min_change=2 must hold step 1
-        # at step 0's n_risk, and fold its 2 events into step 2 (which clears the
-        # threshold on its own: 10 -> 7 is 3 departures since the last release, so
-        # step 2 releases fresh and absorbs step 1's carried events).
-        n_risk = np.array([10, 9, 7, 4])
-        n_events = np.array([1, 2, 3, 4])
-        out_risk, out_events, stats = apply_risk_set_guard(
-            n_risk, n_events, min_change=2, max_held_event_fraction=None
-        )
-        assert stats["steps_held"] == 1
-        assert out_risk.tolist() == [10, 10, 7, 4]
-        assert out_events.tolist() == [1, 0, 5, 4]
+
+def test_apply_risk_set_guard_single_departure_is_held_and_its_events_fold_forward():
+    # 10 -> 9 at-risk is exactly one departure; min_change=2 must hold step 1
+    # at step 0's n_risk, and fold its 2 events into step 2 (which clears the
+    # threshold on its own: 10 -> 7 is 3 departures since the last release, so
+    # step 2 releases fresh and absorbs step 1's carried events).
+    n_risk = np.array([10, 9, 7, 4])
+    n_events = np.array([1, 2, 3, 4])
+    out_risk, out_events, stats = apply_risk_set_guard(
+        n_risk, n_events, min_change=2, max_held_event_fraction=None
+    )
+    assert stats["steps_held"] == 1
+    assert out_risk.tolist() == [10, 10, 7, 4]
+    assert out_events.tolist() == [1, 0, 5, 4]
+    assert out_events.sum() == n_events.sum()
+
+
+def test_apply_risk_set_guard_total_events_are_conserved_regardless_of_holding_pattern():
+    rng = np.random.default_rng(0)
+    n_risk = np.sort(rng.integers(1, 100, size=20))[::-1]
+    n_events = rng.integers(0, 5, size=20)
+    for min_change in (1, 2, 3, 5, 10, 50):
+        _, out_events, _ = apply_risk_set_guard(n_risk, n_events, min_change, None)
         assert out_events.sum() == n_events.sum()
 
-    def test_total_events_are_conserved_regardless_of_holding_pattern(self):
-        rng = np.random.default_rng(0)
-        n_risk = np.sort(rng.integers(1, 100, size=20))[::-1]
-        n_events = rng.integers(0, 5, size=20)
-        for min_change in (1, 2, 3, 5, 10, 50):
-            _, out_events, _ = apply_risk_set_guard(n_risk, n_events, min_change, None)
-            assert out_events.sum() == n_events.sum()
 
-    def test_held_periods_accumulate_against_the_last_true_release(self):
-        n_risk = np.array([10, 9, 8, 7])
-        n_events = np.array([1, 1, 1, 1])
-        out_risk, out_events, stats = apply_risk_set_guard(
-            n_risk, n_events, min_change=2, max_held_event_fraction=None
-        )
-        # step1: 10->9, 1 departed since release@0 -> held
-        # step2: 10->8, 2 departed since release@0 -> released fresh
-        # step3: 8->7, 1 departed since release@2 -> held
-        assert out_risk.tolist() == [10, 10, 8, 8]
-        assert out_events.sum() == 4
-        assert stats["steps_held"] == 2
+def test_apply_risk_set_guard_held_periods_accumulate_against_the_last_true_release():
+    n_risk = np.array([10, 9, 8, 7])
+    n_events = np.array([1, 1, 1, 1])
+    out_risk, out_events, stats = apply_risk_set_guard(
+        n_risk, n_events, min_change=2, max_held_event_fraction=None
+    )
+    # step1: 10->9, 1 departed since release@0 -> held
+    # step2: 10->8, 2 departed since release@0 -> released fresh
+    # step3: 8->7, 1 departed since release@2 -> held
+    assert out_risk.tolist() == [10, 10, 8, 8]
+    assert out_events.sum() == 4
+    assert stats["steps_held"] == 2
 
-    def test_zero_time_steps_is_a_no_op(self):
-        empty = np.zeros(0, dtype=int)
-        _, _, stats = apply_risk_set_guard(empty, empty, 5, None)
-        assert stats["steps_held"] == 0
 
-    def test_pending_events_at_the_end_fold_into_the_last_step(self):
-        n_risk = np.array([10, 10, 10, 10])
-        n_events = np.array([1, 1, 1, 1])
-        _, out_events, stats = apply_risk_set_guard(
-            n_risk, n_events, min_change=5, max_held_event_fraction=None
-        )
-        assert stats["steps_held"] == 3
-        assert out_events.sum() == 4
-        assert out_events.tolist() == [1, 0, 0, 3]
+def test_apply_risk_set_guard_zero_time_steps_is_a_no_op():
+    empty = np.zeros(0, dtype=int)
+    _, _, stats = apply_risk_set_guard(empty, empty, 5, None)
+    assert stats["steps_held"] == 0
 
-    def test_max_held_event_fraction_raises_when_guard_holds_too_much(self):
-        n_risk = np.array([30, 29, 28, 27, 26])
-        n_events = np.array([1, 1, 1, 1, 1])
-        with pytest.raises(SurvivalError, match="max_held_event_fraction"):
-            apply_risk_set_guard(n_risk, n_events, min_change=25, max_held_event_fraction=0.1)
 
-    def test_max_held_event_fraction_none_never_raises(self):
-        n_risk = np.array([30, 29, 28, 27, 26])
-        n_events = np.array([1, 1, 1, 1, 1])
-        apply_risk_set_guard(n_risk, n_events, min_change=25, max_held_event_fraction=None)
+def test_apply_risk_set_guard_pending_events_at_the_end_fold_into_the_last_step():
+    n_risk = np.array([10, 10, 10, 10])
+    n_events = np.array([1, 1, 1, 1])
+    _, out_events, stats = apply_risk_set_guard(n_risk, n_events, min_change=5, max_held_event_fraction=None)
+    assert stats["steps_held"] == 3
+    assert out_events.sum() == 4
+    assert out_events.tolist() == [1, 0, 0, 3]
+
+
+def test_apply_risk_set_guard_max_held_event_fraction_raises_when_guard_holds_too_much():
+    n_risk = np.array([30, 29, 28, 27, 26])
+    n_events = np.array([1, 1, 1, 1, 1])
+    with pytest.raises(SurvivalError, match="max_held_event_fraction"):
+        apply_risk_set_guard(n_risk, n_events, min_change=25, max_held_event_fraction=0.1)
+
+
+def test_apply_risk_set_guard_max_held_event_fraction_none_never_raises():
+    n_risk = np.array([30, 29, 28, 27, 26])
+    n_events = np.array([1, 1, 1, 1, 1])
+    apply_risk_set_guard(n_risk, n_events, min_change=25, max_held_event_fraction=None)
 
 
 def _cox_fixture(at_risk_counts: list[int]) -> tuple:
@@ -230,63 +234,67 @@ def _cox_fixture(at_risk_counts: list[int]) -> tuple:
     return np.asarray(at_risk_counts, dtype=float), agg1, agg2, agg3
 
 
-class TestApplyCoxRiskSetGuard:
-    def test_default_min_change_of_one_never_holds(self):
-        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 7, 4])
-        freq = np.array([1, 1, 1, 1])
-        out1, out2, out3, stats = apply_cox_risk_set_guard(
-            agg1, agg2, agg3, at_risk_counts, freq, min_change=1, max_held_event_fraction=None
-        )
-        assert stats["steps_held"] == 0
-        np.testing.assert_array_equal(out1, agg1)
-        np.testing.assert_array_equal(out2, agg2)
-        np.testing.assert_array_equal(out3, agg3)
+def test_apply_cox_risk_set_guard_default_min_change_of_one_never_holds():
+    at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 7, 4])
+    freq = np.array([1, 1, 1, 1])
+    out1, out2, out3, stats = apply_cox_risk_set_guard(
+        agg1, agg2, agg3, at_risk_counts, freq, min_change=1, max_held_event_fraction=None
+    )
+    assert stats["steps_held"] == 0
+    np.testing.assert_array_equal(out1, agg1)
+    np.testing.assert_array_equal(out2, agg2)
+    np.testing.assert_array_equal(out3, agg3)
 
-    def test_single_departure_is_held(self):
-        # 10 -> 9 at-risk is exactly one departure; min_change=2 must hold step 1 at
-        # step 0's snapshot. 10 -> 7 (3 departures since the last release) clears the
-        # threshold at step 2, which releases fresh again.
-        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 7, 4])
-        freq = np.array([1, 1, 1, 1])
-        out1, out2, out3, stats = apply_cox_risk_set_guard(
-            agg1, agg2, agg3, at_risk_counts, freq, min_change=2, max_held_event_fraction=None
-        )
-        assert stats["steps_held"] == 1
-        assert out1.tolist() == [agg1[0], agg1[0], agg1[2], agg1[3]]
-        np.testing.assert_array_equal(out2[1], out2[0])
-        np.testing.assert_array_equal(out3[1], out3[0])
 
-    def test_held_periods_accumulate_against_the_last_true_release(self):
-        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 8, 7])
-        freq = np.array([1, 1, 1, 1])
-        _, _, _, stats = apply_cox_risk_set_guard(
-            agg1, agg2, agg3, at_risk_counts, freq, min_change=2, max_held_event_fraction=None
-        )
-        # step1: 10->9, 1 departed since release@0 -> held
-        # step2: 10->8, 2 departed since release@0 -> released fresh
-        # step3: 8->7, 1 departed since release@2 -> held
-        assert stats["steps_held"] == 2
+def test_apply_cox_risk_set_guard_single_departure_is_held():
+    # 10 -> 9 at-risk is exactly one departure; min_change=2 must hold step 1 at
+    # step 0's snapshot. 10 -> 7 (3 departures since the last release) clears the
+    # threshold at step 2, which releases fresh again.
+    at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 7, 4])
+    freq = np.array([1, 1, 1, 1])
+    out1, out2, out3, stats = apply_cox_risk_set_guard(
+        agg1, agg2, agg3, at_risk_counts, freq, min_change=2, max_held_event_fraction=None
+    )
+    assert stats["steps_held"] == 1
+    assert out1.tolist() == [agg1[0], agg1[0], agg1[2], agg1[3]]
+    np.testing.assert_array_equal(out2[1], out2[0])
+    np.testing.assert_array_equal(out3[1], out3[0])
 
-    def test_zero_time_steps_is_a_no_op(self):
-        empty = np.zeros(0)
-        empty_vec = np.zeros((0, 1))
-        empty_mat = np.zeros((0, 1, 1))
-        _, _, _, stats = apply_cox_risk_set_guard(
-            empty, empty_vec, empty_mat, empty, empty, min_change=5, max_held_event_fraction=None
-        )
-        assert stats["steps_held"] == 0
 
-    def test_max_held_event_fraction_raises_when_guard_holds_too_much(self):
-        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([30, 29, 28, 27, 26])
-        freq = np.array([1, 1, 1, 1, 1])
-        with pytest.raises(SurvivalError, match="max_held_event_fraction"):
-            apply_cox_risk_set_guard(
-                agg1, agg2, agg3, at_risk_counts, freq, min_change=25, max_held_event_fraction=0.1
-            )
+def test_apply_cox_risk_set_guard_held_periods_accumulate_against_the_last_true_release():
+    at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 8, 7])
+    freq = np.array([1, 1, 1, 1])
+    _, _, _, stats = apply_cox_risk_set_guard(
+        agg1, agg2, agg3, at_risk_counts, freq, min_change=2, max_held_event_fraction=None
+    )
+    # step1: 10->9, 1 departed since release@0 -> held
+    # step2: 10->8, 2 departed since release@0 -> released fresh
+    # step3: 8->7, 1 departed since release@2 -> held
+    assert stats["steps_held"] == 2
 
-    def test_max_held_event_fraction_none_never_raises(self):
-        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([30, 29, 28, 27, 26])
-        freq = np.array([1, 1, 1, 1, 1])
+
+def test_apply_cox_risk_set_guard_zero_time_steps_is_a_no_op():
+    empty = np.zeros(0)
+    empty_vec = np.zeros((0, 1))
+    empty_mat = np.zeros((0, 1, 1))
+    _, _, _, stats = apply_cox_risk_set_guard(
+        empty, empty_vec, empty_mat, empty, empty, min_change=5, max_held_event_fraction=None
+    )
+    assert stats["steps_held"] == 0
+
+
+def test_apply_cox_risk_set_guard_max_held_event_fraction_raises_when_guard_holds_too_much():
+    at_risk_counts, agg1, agg2, agg3 = _cox_fixture([30, 29, 28, 27, 26])
+    freq = np.array([1, 1, 1, 1, 1])
+    with pytest.raises(SurvivalError, match="max_held_event_fraction"):
         apply_cox_risk_set_guard(
-            agg1, agg2, agg3, at_risk_counts, freq, min_change=25, max_held_event_fraction=None
+            agg1, agg2, agg3, at_risk_counts, freq, min_change=25, max_held_event_fraction=0.1
         )
+
+
+def test_apply_cox_risk_set_guard_max_held_event_fraction_none_never_raises():
+    at_risk_counts, agg1, agg2, agg3 = _cox_fixture([30, 29, 28, 27, 26])
+    freq = np.array([1, 1, 1, 1, 1])
+    apply_cox_risk_set_guard(
+        agg1, agg2, agg3, at_risk_counts, freq, min_change=25, max_held_event_fraction=None
+    )

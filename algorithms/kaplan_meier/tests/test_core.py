@@ -52,104 +52,105 @@ def _run_federated(
     }
 
 
-class TestFederatedEqualsPooled:
-    """AGENTS.md §10.1: federated must equal pooled, exact equality (no approximation)."""
-
-    def test_curve_matches_across_shard_counts(self, healthy_df):
-        pooled = _run_federated([healthy_df])
-        split = _run_federated(_shard(healthy_df, 4))
-
-        assert split["n_patients"] == pooled["n_patients"]
-        assert split["n_events"] == pooled["n_events"]
-        assert split["curve"] == pooled["curve"]
-
-    def test_curve_matches_with_risk_set_guard_active(self, healthy_df):
-        pooled = _run_federated([healthy_df], risk_set_min_change=3)
-        split = _run_federated(_shard(healthy_df, 3), risk_set_min_change=3)
-
-        assert split["curve"] == pooled["curve"]
+# AGENTS.md §10.1: federated must equal pooled, exact equality (no approximation).
 
 
-class TestEventRepresentation:
-    def test_presence_representation_matches_equivalent_binary_column(self):
-        df_dates = pd.DataFrame(
-            {
-                TIME_COL: [10, 20, 30, 40, 50],
-                "death_date": ["2020-01-01", None, "2020-03-01", None, "2020-05-01"],
-            }
-        )
-        df_binary = pd.DataFrame({TIME_COL: [10, 20, 30, 40, 50], EVENT_COL: [1, 0, 1, 0, 1]})
+def test_federated_equals_pooled_curve_matches_across_shard_counts(healthy_df):
+    pooled = _run_federated([healthy_df])
+    split = _run_federated(_shard(healthy_df, 4))
 
-        with_dates = _run_federated(
-            [df_dates], event_col="death_date", event_representation={"mode": "presence"}, time_resolution=10
-        )
-        with_binary = _run_federated([df_binary], time_resolution=10)
-        assert with_dates["curve"] == with_binary["curve"]
+    assert split["n_patients"] == pooled["n_patients"]
+    assert split["n_events"] == pooled["n_events"]
+    assert split["curve"] == pooled["curve"]
 
 
-class TestPrivacy:
-    def test_node_below_min_rows_withholds_max_time_but_reports_truthful_counts(self, healthy_df):
-        tiny = healthy_df.iloc[:2]
-        stats = core.local_time_range(
-            tiny, TIME_COL, EVENT_COL, None, None, min_rows=5, min_events=0, time_resolution=30
-        )
-        assert stats["n"] == 2
-        assert stats["max_time"] is None
+def test_federated_equals_pooled_curve_matches_with_risk_set_guard_active(healthy_df):
+    pooled = _run_federated([healthy_df], risk_set_min_change=3)
+    split = _run_federated(_shard(healthy_df, 3), risk_set_min_change=3)
 
-    def test_node_below_min_events_withholds_max_time_but_reports_truthful_counts(self, few_events_df):
-        stats = core.local_time_range(
-            few_events_df, TIME_COL, EVENT_COL, None, None, min_rows=0, min_events=10, time_resolution=30
-        )
-        assert stats["n"] == len(few_events_df)
-        assert stats["n_events"] == 2
-        assert stats["max_time"] is None
-
-    def test_node_above_floors_releases_max_time_capped_to_resolution_not_the_exact_value(self, healthy_df):
-        stats = core.local_time_range(
-            healthy_df, TIME_COL, EVENT_COL, None, None, min_rows=5, min_events=5, time_resolution=30
-        )
-        exact_max = float(healthy_df[TIME_COL].max())
-        assert stats["max_time"] >= exact_max
-        assert stats["max_time"] % 30 == 0
-        # Exact single-patient value must not be what crosses the wire (AGENTS.md
-        # §8.1) -- only coincidentally equal if the real max happens to land on a
-        # resolution boundary, which this dataset's max doesn't.
-        assert stats["max_time"] != exact_max
+    assert split["curve"] == pooled["curve"]
 
 
-class TestFaultIsolation:
-    def test_missing_column_fails_the_whole_node(self, healthy_df):
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_time_range(healthy_df, "does_not_exist", EVENT_COL, None, None, 0, 0, 30)
-        assert exc_info.value.code == "MISSING_COLUMN"
+def test_event_representation_presence_representation_matches_equivalent_binary_column():
+    df_dates = pd.DataFrame(
+        {
+            TIME_COL: [10, 20, 30, 40, 50],
+            "death_date": ["2020-01-01", None, "2020-03-01", None, "2020-05-01"],
+        }
+    )
+    df_binary = pd.DataFrame({TIME_COL: [10, 20, 30, 40, 50], EVENT_COL: [1, 0, 1, 0, 1]})
 
-    def test_non_numeric_time_col_fails_the_whole_node(self, broken_df):
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_time_range(broken_df, "sex", EVENT_COL, None, None, 0, 0, 30)
-        assert exc_info.value.code == "NON_NUMERIC"
-
-    def test_empty_after_filter_raises_whole_node_error(self, healthy_df):
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_time_range(
-                healthy_df, TIME_COL, EVENT_COL, None, {TIME_COL: {"gte": 1_000_000}}, 0, 0, 30
-            )
-        assert exc_info.value.code == "EMPTY_AFTER_FILTER"
-
-    def test_non_binary_event_col_without_representation_fails_the_whole_node(self, healthy_df):
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_time_range(healthy_df, TIME_COL, "sex", None, None, 0, 0, 30)
-        assert exc_info.value.code == "NON_NUMERIC"
+    with_dates = _run_federated(
+        [df_dates], event_col="death_date", event_representation={"mode": "presence"}, time_resolution=10
+    )
+    with_binary = _run_federated([df_binary], time_resolution=10)
+    assert with_dates["curve"] == with_binary["curve"]
 
 
-class TestRiskSetGuardPropagation:
-    def test_max_held_event_fraction_exceeded_raises_survival_error(self):
-        rng = np.random.default_rng(2)
-        df = pd.DataFrame(
-            {TIME_COL: rng.integers(1, 200, size=30).astype(float), EVENT_COL: rng.integers(0, 2, size=30)}
-        )
-        with pytest.raises(survival.SurvivalError):
-            _run_federated([df], time_resolution=1, risk_set_min_change=25, max_held_event_fraction=0.1)
+def test_privacy_node_below_min_rows_withholds_max_time_but_reports_truthful_counts(healthy_df):
+    tiny = healthy_df.iloc[:2]
+    stats = core.local_time_range(
+        tiny, TIME_COL, EVENT_COL, None, None, min_rows=5, min_events=0, time_resolution=30
+    )
+    assert stats["n"] == 2
+    assert stats["max_time"] is None
 
-    def test_guard_stats_report_zero_when_default_min_change(self, healthy_df):
-        result = _run_federated([healthy_df])
-        assert result["guard_stats"] == {"steps_held": 0, "held_event_fraction": 0.0}
+
+def test_privacy_node_below_min_events_withholds_max_time_but_reports_truthful_counts(few_events_df):
+    stats = core.local_time_range(
+        few_events_df, TIME_COL, EVENT_COL, None, None, min_rows=0, min_events=10, time_resolution=30
+    )
+    assert stats["n"] == len(few_events_df)
+    assert stats["n_events"] == 2
+    assert stats["max_time"] is None
+
+
+def test_privacy_node_above_floors_releases_max_time_capped_to_resolution_not_the_exact_value(healthy_df):
+    stats = core.local_time_range(
+        healthy_df, TIME_COL, EVENT_COL, None, None, min_rows=5, min_events=5, time_resolution=30
+    )
+    exact_max = float(healthy_df[TIME_COL].max())
+    assert stats["max_time"] >= exact_max
+    assert stats["max_time"] % 30 == 0
+    # Exact single-patient value must not be what crosses the wire (AGENTS.md
+    # §8.1) -- only coincidentally equal if the real max happens to land on a
+    # resolution boundary, which this dataset's max doesn't.
+    assert stats["max_time"] != exact_max
+
+
+def test_fault_isolation_missing_column_fails_the_whole_node(healthy_df):
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_time_range(healthy_df, "does_not_exist", EVENT_COL, None, None, 0, 0, 30)
+    assert exc_info.value.code == "MISSING_COLUMN"
+
+
+def test_fault_isolation_non_numeric_time_col_fails_the_whole_node(broken_df):
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_time_range(broken_df, "sex", EVENT_COL, None, None, 0, 0, 30)
+    assert exc_info.value.code == "NON_NUMERIC"
+
+
+def test_fault_isolation_empty_after_filter_raises_whole_node_error(healthy_df):
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_time_range(healthy_df, TIME_COL, EVENT_COL, None, {TIME_COL: {"gte": 1_000_000}}, 0, 0, 30)
+    assert exc_info.value.code == "EMPTY_AFTER_FILTER"
+
+
+def test_fault_isolation_non_binary_event_col_without_representation_fails_the_whole_node(healthy_df):
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_time_range(healthy_df, TIME_COL, "sex", None, None, 0, 0, 30)
+    assert exc_info.value.code == "NON_NUMERIC"
+
+
+def test_risk_set_guard_propagation_max_held_event_fraction_exceeded_raises_survival_error():
+    rng = np.random.default_rng(2)
+    df = pd.DataFrame(
+        {TIME_COL: rng.integers(1, 200, size=30).astype(float), EVENT_COL: rng.integers(0, 2, size=30)}
+    )
+    with pytest.raises(survival.SurvivalError):
+        _run_federated([df], time_resolution=1, risk_set_min_change=25, max_held_event_fraction=0.1)
+
+
+def test_risk_set_guard_propagation_guard_stats_report_zero_when_default_min_change(healthy_df):
+    result = _run_federated([healthy_df])
+    assert result["guard_stats"] == {"steps_held": 0, "held_event_fraction": 0.0}

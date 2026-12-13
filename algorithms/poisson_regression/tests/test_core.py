@@ -81,124 +81,130 @@ def _pooled_poisson(df: pd.DataFrame, exposure_col: str | None = None):
     return sm.GLM(y, X, family=sm.families.Poisson(), offset=offset).fit()
 
 
-class TestFederatedEqualsPooled:
-    """AGENTS.md §10.1: federated must equal pooled, tight tolerances on coefficients and SEs."""
-
-    def test_coefficients_and_se_match_statsmodels_glm(self, healthy_df):
-        federated = _fit_federated(_shard(healthy_df, 4))
-        pooled = _pooled_poisson(healthy_df)
-
-        by_term = {c["term"]: c for c in federated["coefficients"]}
-        for term, pooled_estimate, pooled_se in zip(
-            ["Intercept", *PREDICTOR_COLS], pooled.params, pooled.bse, strict=True
-        ):
-            assert by_term[term]["estimate"] == pytest.approx(pooled_estimate, abs=1e-5)
-            assert by_term[term]["std_error"] == pytest.approx(pooled_se, abs=1e-5)
-
-        assert federated["fit"]["n_observations"] == len(healthy_df)
-        assert federated["fit"]["converged"] is True
-        assert federated["fit"]["deviance"] == pytest.approx(pooled.deviance, abs=1e-4)
-        assert federated["fit"]["null_deviance"] == pytest.approx(pooled.null_deviance, abs=1e-4)
-
-    def test_offset_path_matches_statsmodels_glm_with_offset(self, healthy_df):
-        federated = _fit_federated(_shard(healthy_df, 3), exposure_col=EXPOSURE_COL)
-        pooled = _pooled_poisson(healthy_df, exposure_col=EXPOSURE_COL)
-
-        by_term = {c["term"]: c for c in federated["coefficients"]}
-        for term, pooled_estimate in zip(["Intercept", *PREDICTOR_COLS], pooled.params, strict=True):
-            assert by_term[term]["estimate"] == pytest.approx(pooled_estimate, abs=1e-5)
-
-    def test_exp_fields_are_populated_for_poisson(self, healthy_df):
-        federated = _fit_federated([healthy_df])
-        for c in federated["coefficients"]:
-            assert c["exp_estimate"] == pytest.approx(np.exp(c["estimate"]))
-
-    def test_statistic_is_z_not_t(self, healthy_df):
-        # Unlike linear_regression's finite-sample t, Poisson's dispersion is fixed at
-        # 1, so df_residual=None is passed to coefficient_table -- a z-statistic path.
-        federated = _fit_federated([healthy_df])
-        intercept = next(c for c in federated["coefficients"] if c["term"] == "Intercept")
-        assert intercept["statistic"] == pytest.approx(intercept["estimate"] / intercept["std_error"])
+# AGENTS.md §10.1: federated must equal pooled, tight tolerances on coefficients and SEs.
 
 
-class TestPrivacy:
-    def test_node_below_min_rows_per_parameter_releases_zeroed_fixed_sums(self, healthy_df):
-        tiny = healthy_df.iloc[:2]
-        stats = core.local_row_stats(
-            tiny, PREDICTOR_COLS, OUTCOME_COL, None, None, min_rows=5, min_rows_per_parameter=10
+def test_federated_equals_pooled_coefficients_and_se_match_statsmodels_glm(healthy_df):
+    federated = _fit_federated(_shard(healthy_df, 4))
+    pooled = _pooled_poisson(healthy_df)
+
+    by_term = {c["term"]: c for c in federated["coefficients"]}
+    for term, pooled_estimate, pooled_se in zip(
+        ["Intercept", *PREDICTOR_COLS], pooled.params, pooled.bse, strict=True
+    ):
+        assert by_term[term]["estimate"] == pytest.approx(pooled_estimate, abs=1e-5)
+        assert by_term[term]["std_error"] == pytest.approx(pooled_se, abs=1e-5)
+
+    assert federated["fit"]["n_observations"] == len(healthy_df)
+    assert federated["fit"]["converged"] is True
+    assert federated["fit"]["deviance"] == pytest.approx(pooled.deviance, abs=1e-4)
+    assert federated["fit"]["null_deviance"] == pytest.approx(pooled.null_deviance, abs=1e-4)
+
+
+def test_federated_equals_pooled_offset_path_matches_statsmodels_glm_with_offset(healthy_df):
+    federated = _fit_federated(_shard(healthy_df, 3), exposure_col=EXPOSURE_COL)
+    pooled = _pooled_poisson(healthy_df, exposure_col=EXPOSURE_COL)
+
+    by_term = {c["term"]: c for c in federated["coefficients"]}
+    for term, pooled_estimate in zip(["Intercept", *PREDICTOR_COLS], pooled.params, strict=True):
+        assert by_term[term]["estimate"] == pytest.approx(pooled_estimate, abs=1e-5)
+
+
+def test_federated_equals_pooled_exp_fields_are_populated_for_poisson(healthy_df):
+    federated = _fit_federated([healthy_df])
+    for c in federated["coefficients"]:
+        assert c["exp_estimate"] == pytest.approx(np.exp(c["estimate"]))
+
+
+def test_federated_equals_pooled_statistic_is_z_not_t(healthy_df):
+    # Unlike linear_regression's finite-sample t, Poisson's dispersion is fixed at
+    # 1, so df_residual=None is passed to coefficient_table -- a z-statistic path.
+    federated = _fit_federated([healthy_df])
+    intercept = next(c for c in federated["coefficients"] if c["term"] == "Intercept")
+    assert intercept["statistic"] == pytest.approx(intercept["estimate"] / intercept["std_error"])
+
+
+def test_privacy_node_below_min_rows_per_parameter_releases_zeroed_fixed_sums(healthy_df):
+    tiny = healthy_df.iloc[:2]
+    stats = core.local_row_stats(
+        tiny, PREDICTOR_COLS, OUTCOME_COL, None, None, min_rows=5, min_rows_per_parameter=10
+    )
+
+    assert stats["n"] == 2
+    assert stats["y_sum"] == 0.0
+
+
+def test_privacy_node_above_floors_releases_real_sums(healthy_df):
+    shard = healthy_df.iloc[:40]
+    stats = core.local_row_stats(
+        shard, PREDICTOR_COLS, OUTCOME_COL, None, None, min_rows=5, min_rows_per_parameter=10
+    )
+
+    assert stats["n"] == 40
+    assert stats["y_sum"] > 0.0
+
+
+def test_fault_isolation_missing_column_fails_the_whole_node(healthy_df):
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_row_stats(
+            healthy_df, ["does_not_exist"], OUTCOME_COL, None, None, MIN_ROWS, MIN_ROWS_PER_PARAMETER
         )
+    assert exc_info.value.code == "MISSING_COLUMN"
 
-        assert stats["n"] == 2
-        assert stats["y_sum"] == 0.0
 
-    def test_node_above_floors_releases_real_sums(self, healthy_df):
-        shard = healthy_df.iloc[:40]
-        stats = core.local_row_stats(
-            shard, PREDICTOR_COLS, OUTCOME_COL, None, None, min_rows=5, min_rows_per_parameter=10
+def test_fault_isolation_non_numeric_column_fails_the_whole_node(broken_df):
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_row_stats(broken_df, ["age"], OUTCOME_COL, None, None, MIN_ROWS, MIN_ROWS_PER_PARAMETER)
+    assert exc_info.value.code == "NON_NUMERIC"
+
+
+def test_fault_isolation_negative_count_outcome_is_invalid_value():
+    df = pd.DataFrame({"age": [1.0, 2.0, 3.0], "num_visits": [1.0, -2.0, 3.0]})
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_row_stats(df, ["age"], "num_visits", None, None, 1, 1)
+    assert exc_info.value.code == "INVALID_VALUE"
+
+
+def test_fault_isolation_non_integer_count_outcome_is_invalid_value():
+    df = pd.DataFrame({"age": [1.0, 2.0, 3.0], "num_visits": [1.0, 2.5, 3.0]})
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_row_stats(df, ["age"], "num_visits", None, None, 1, 1)
+    assert exc_info.value.code == "INVALID_VALUE"
+
+
+def test_fault_isolation_non_positive_exposure_is_invalid_value():
+    df = pd.DataFrame({"age": [1.0, 2.0, 3.0], "num_visits": [1.0, 2.0, 3.0], "py": [1.0, 0.0, 2.0]})
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_row_stats(df, ["age"], "num_visits", "py", None, 1, 1)
+    assert exc_info.value.code == "INVALID_VALUE"
+
+
+def test_fault_isolation_empty_after_filter_raises_whole_node_error(healthy_df):
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_row_stats(
+            healthy_df,
+            PREDICTOR_COLS,
+            OUTCOME_COL,
+            None,
+            {"age": {"gte": 10_000}},
+            MIN_ROWS,
+            MIN_ROWS_PER_PARAMETER,
         )
-
-        assert stats["n"] == 40
-        assert stats["y_sum"] > 0.0
+    assert exc_info.value.code == "EMPTY_AFTER_FILTER"
 
 
-class TestFaultIsolation:
-    def test_missing_column_fails_the_whole_node(self, healthy_df):
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_row_stats(
-                healthy_df, ["does_not_exist"], OUTCOME_COL, None, None, MIN_ROWS, MIN_ROWS_PER_PARAMETER
-            )
-        assert exc_info.value.code == "MISSING_COLUMN"
-
-    def test_non_numeric_column_fails_the_whole_node(self, broken_df):
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_row_stats(
-                broken_df, ["age"], OUTCOME_COL, None, None, MIN_ROWS, MIN_ROWS_PER_PARAMETER
-            )
-        assert exc_info.value.code == "NON_NUMERIC"
-
-    def test_negative_count_outcome_is_invalid_value(self):
-        df = pd.DataFrame({"age": [1.0, 2.0, 3.0], "num_visits": [1.0, -2.0, 3.0]})
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_row_stats(df, ["age"], "num_visits", None, None, 1, 1)
-        assert exc_info.value.code == "INVALID_VALUE"
-
-    def test_non_integer_count_outcome_is_invalid_value(self):
-        df = pd.DataFrame({"age": [1.0, 2.0, 3.0], "num_visits": [1.0, 2.5, 3.0]})
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_row_stats(df, ["age"], "num_visits", None, None, 1, 1)
-        assert exc_info.value.code == "INVALID_VALUE"
-
-    def test_non_positive_exposure_is_invalid_value(self):
-        df = pd.DataFrame({"age": [1.0, 2.0, 3.0], "num_visits": [1.0, 2.0, 3.0], "py": [1.0, 0.0, 2.0]})
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_row_stats(df, ["age"], "num_visits", "py", None, 1, 1)
-        assert exc_info.value.code == "INVALID_VALUE"
-
-    def test_empty_after_filter_raises_whole_node_error(self, healthy_df):
-        with pytest.raises(AlgorithmError) as exc_info:
-            core.local_row_stats(
-                healthy_df,
-                PREDICTOR_COLS,
-                OUTCOME_COL,
-                None,
-                {"age": {"gte": 10_000}},
-                MIN_ROWS,
-                MIN_ROWS_PER_PARAMETER,
-            )
-        assert exc_info.value.code == "EMPTY_AFTER_FILTER"
+# AGENTS.md §10.4: collinear data gives RANK_DEFICIENT; too few rows gives TOO_FEW_OBSERVATIONS.
 
 
-class TestNumericalEdgeCases:
-    """AGENTS.md §10.4: collinear data gives RANK_DEFICIENT; too few rows gives TOO_FEW_OBSERVATIONS."""
+def test_numerical_edge_cases_collinear_predictors_give_rank_deficient(collinear_df):
+    with pytest.raises(InferenceError) as exc_info:
+        _fit_federated([collinear_df], predictor_cols=["age", "age_x2"])
+    assert exc_info.value.code == "RANK_DEFICIENT"
 
-    def test_collinear_predictors_give_rank_deficient(self, collinear_df):
-        with pytest.raises(InferenceError) as exc_info:
-            _fit_federated([collinear_df], predictor_cols=["age", "age_x2"])
-        assert exc_info.value.code == "RANK_DEFICIENT"
 
-    def test_too_few_rows_gives_too_few_observations(self, healthy_df):
-        # 2 rows, 2 parameters (intercept + 1 predictor): zero residual degrees of freedom.
-        shard = healthy_df.iloc[:2]
-        with pytest.raises(InferenceError) as exc_info:
-            _fit_federated([shard], min_rows=1, min_rows_per_parameter=1)
-        assert exc_info.value.code == "TOO_FEW_OBSERVATIONS"
+def test_numerical_edge_cases_too_few_rows_gives_too_few_observations(healthy_df):
+    # 2 rows, 2 parameters (intercept + 1 predictor): zero residual degrees of freedom.
+    shard = healthy_df.iloc[:2]
+    with pytest.raises(InferenceError) as exc_info:
+        _fit_federated([shard], min_rows=1, min_rows_per_parameter=1)
+    assert exc_info.value.code == "TOO_FEW_OBSERVATIONS"

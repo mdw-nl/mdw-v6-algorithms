@@ -143,6 +143,6 @@ a stale snapshot.
 - `tests/test_entrypoints.py`: the same plus participation, quorum, the
   provenance guard, and a regression test for the mid-iteration-drop redo
   (same shape as `poisson_regression`/`logistic_regression`'s
-  `TestRestartWithoutFixedSums`) -- through the vantage6 mock network.
+  `test_restart_without_fixed_sums_*`) -- through the vantage6 mock network.
 - `make smoke IMAGE=cox_regression` runs `examples/studies/cox_regression.yaml`
   against the dev network (`healthy` and `faulty` scenarios).

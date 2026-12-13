@@ -270,18 +270,33 @@ what's already built:
 
 ## New gotchas (found this session, on top of the ones below)
 
-- **Flagging, not resolving: grimoire's `testing.md` says "write tests as plain
-  functions, not inside classes," but every existing test file in this repo
-  groups related tests in `Test*` classes.** AGENTS.md §0 says grimoire wins on
-  conflicts and to flag them so this file can be fixed -- this one still hasn't
-  been resolved either way, across two sessions now (`kaplan_meier`'s *and*
-  `cox_regression`'s new tests both matched the repo's existing mixed convention
-  rather than picking a side unilaterally). Resolve this with the user before the
-  next test file is written, instead of letting it drift a third time.
+- **Resolved this session: grimoire's `testing.md` says "write tests as plain
+  functions, not inside classes" (AGENTS.md §0: grimoire wins on conflicts). Every
+  `Test*`-grouped test file in the repo (16 files, all of `packages/v6core/tests/`
+  and every algorithm's `tests/`) was converted to plain functions, user-requested,
+  after two sessions of flagging it without resolving either way.** Mechanical,
+  not a rewrite: each method lost `self` and got a `test_<group>_<name>` name
+  (`<group>` = the old class name, snake_cased, e.g. `TestFederatedEqualsPooled` ->
+  `federated_equals_pooled`); a class docstring became a leading `#`-comment over
+  its group of functions, preserving the rationale that was in it (AGENTS.md
+  references, "caught by the advisor" notes, etc. all survived, just as comments
+  instead of a docstring); the one class-level constant in the repo
+  (`TestSeparation.PRODUCT_DEFAULT_MAX_ITERATIONS`) was hoisted to a module-level
+  constant. Test count and behavior are unchanged (371 before and after); only
+  `ruff format` touched anything beyond the mechanical rename. A few comments and
+  one README elsewhere in the repo referenced old class names by backtick
+  (`` `TestRestartWithoutFixedSums` ``, `` `TestPrivacy` ``) -- those were updated to
+  the new `test_whatever_*` glob form, since the class no longer exists to point at.
+  If you ever need to redo a similar repo-wide mechanical rename, the conversion
+  script's approach (AST to find each `Test*` class's docstring/constants/methods by
+  line range, text-slice and dedent rather than re-serializing via `ast.unparse` --
+  which would have discarded every inline comment) is worth reusing; it isn't saved
+  anywhere in the repo itself, so re-derive it rather than looking for it.
 - **A federated-equals-pooled check needs more than one covariate to mean
   anything, the same way `logistic_regression`'s ADMM KKT check needed more than
   one organization.** `cox_regression`'s first committed version of
-  `test_coefficients_and_se_match_lifelines` used a single covariate (`age`) --
+  `test_federated_equals_pooled_coefficients_and_se_match_lifelines` used a single
+  covariate (`age`) --
   enough to validate the Newton-Raphson loop and the scalar
   standardize/back-transform, but the covariance back-transform
   (`fisher_std / outer(std, std)`) collapses to a 1x1 scalar in that case, and the
@@ -316,7 +331,7 @@ what's already built:
   total to a new iterative algorithm, write the "drop mid-iteration, assert the total
   matches the surviving-only reference, assert it does *not* match the full-set
   reference" test immediately, the same shape as both `poisson_regression`'s and
-  `logistic_regression`'s `TestRestartWithoutFixedSums`.
+  `logistic_regression`'s `test_restart_without_fixed_sums_*`.
 - **For a genuinely new numerical edge case (like binomial's quasi-separation), run the
   actual numbers by hand before writing the test or deciding the warning text -- and
   then keep checking after the first version looks plausible.** This one took three
@@ -447,8 +462,8 @@ anything other than the dev network, check these:
   into `"<other>"`.** An earlier version of `_compute_counts` only merged overflow, which
   meant a category below `min_cell_count` was still shown under its own label with a
   suppressed range — itself a label-disclosure bug. The canary test in
-  `descriptive_statistics/tests/test_core.py` (`TestPrivacy`) is what catches this class
-  of bug; make sure any new per-category statistic has an equivalent canary.
+  `descriptive_statistics/tests/test_core.py` (`test_privacy_*`) is what catches this
+  class of bug; make sure any new per-category statistic has an equivalent canary.
 - **`to_jsonsafe()` must check `value is pd.NA or value is pd.NaT` before
   `np.isscalar`/`pd.isna`** — the wrong order lets `pd.NA` slip through unconverted.
 - The algorithm store isn't running in the dev network — MDW's `ghcr.io` mirror has no

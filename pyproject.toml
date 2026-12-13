@@ -3,7 +3,7 @@ name = "mdw-v6-algorithms"
 version = "0.1.0"
 description = "Standard, reusable vantage6 algorithms for MDW projects"
 requires-python = ">=3.13,<3.14"
-dependencies = ["v6core", "descriptive_statistics", "linear_regression", "node-data-schema", "numpy", "v6run"]
+dependencies = ["v6core", "descriptive_statistics", "linear_regression", "poisson_regression", "node-data-schema", "numpy", "v6run"]
 
 [tool.uv]
 dev-dependencies = [
@@ -30,6 +30,7 @@ members = [
 v6core = { workspace = true }
 descriptive_statistics = { workspace = true }
 linear_regression = { workspace = true }
+poisson_regression = { workspace = true }
 node-data-schema = { workspace = true }
 v6run = { workspace = true }
 
@@ -50,7 +51,7 @@ target-version = "py313"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["v6core", "descriptive_statistics", "linear_regression", "v6run"]
+known-first-party = ["v6core", "descriptive_statistics", "linear_regression", "poisson_regression", "v6run"]
 
 [tool.ty.environment]
 python-version = "3.13"

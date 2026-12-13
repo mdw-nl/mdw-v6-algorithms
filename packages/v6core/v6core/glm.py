@@ -1,17 +1,30 @@
-"""Gaussian-family GLM sufficient statistics, aggregation and fit (AGENTS.md §3.2).
+"""Gaussian- and Poisson-family GLM sufficient statistics, aggregation and fit
+(AGENTS.md §3.2).
 
-Only the gaussian family (identity link, constant variance) is implemented so far.
-Its IRLS weight is 1 and its working response is y itself, so a single round already
-produces the exact pooled OLS solution -- there is nothing to iterate, unlike
-binomial/Poisson's genuine reweighting. Those families, and the iteration driver they
-need (`v6core.iteration`), are added once an algorithm that actually iterates exists to
-prove the scaffold against (`poisson_regression`, then `logistic_regression`) rather
-than being designed in the abstract now -- see HANDOFF.md.
+Gaussian (identity link, constant variance) needs no iteration: its IRLS weight is 1
+and its working response is y itself, so a single round already produces the exact
+pooled OLS solution.
+
+Poisson (log link, `Var(y) = mu`) does need genuine iteration -- the per-row weights
+and working response depend on the *current* beta -- which is what
+`v6core.iteration.run_iteration` drives. The per-round math here (`local_poisson_sums`/
+`sum_poisson_sums`/`fit_poisson_round`) mirrors the legacy
+`v6-infrastructure-sh/algorithms/poisson_regression/poisson_regression.py`, generalized
+onto the shared `v6core.inference` rank/solve helpers. The binomial family (and the
+ADMM path `logistic_regression` needs for `l1_penalty > 0`) is added once that image
+exists to prove it against.
 """
 
+import math
+
 import numpy as np
+from scipy.special import gammaln
 
 from v6core.inference import InferenceError, check_rank, safe_inverse, safe_solve
+
+# exp(eta) overflows for |eta| beyond roughly this -- clipped before exponentiating,
+# same guard the legacy Poisson/Cox code used (AGENTS.md §14).
+POISSON_ETA_CLIP = 30.0
 
 
 def build_design_matrix(predictor_values: np.ndarray) -> np.ndarray:
@@ -101,3 +114,163 @@ def fit_gaussian(
         "tss": tss,
         "cond_number": float(np.linalg.cond(xtx_sum)),
     }
+
+
+def local_poisson_fixed_sums(y: np.ndarray, exposure: np.ndarray | None = None) -> dict:
+    """Phase-1, beta-independent sums for the closed-form Poisson null-model deviance
+    and saturated log-likelihood (AGENTS.md §14's Poisson porting notes).
+
+    With no `exposure`, it's implicitly 1 for every row (`log(exposure) = 0`), which
+    makes `exposure_sum` reduce to `n` and `y_log_exposure_sum` reduce to 0 -- the
+    same no-offset reduction `poisson_null_model` relies on below.
+    """
+    n = len(y)
+    if n == 0:
+        return {
+            "n": 0,
+            "y_sum": 0.0,
+            "y_log_y_sum": 0.0,
+            "log_factorial_sum": 0.0,
+            "exposure_sum": 0.0,
+            "y_log_exposure_sum": 0.0,
+        }
+    exposure = np.ones(n) if exposure is None else exposure
+    with np.errstate(divide="ignore", invalid="ignore"):
+        y_log_y = np.where(y > 0, y * np.log(y), 0.0)
+    log_exposure = np.log(exposure)
+    return {
+        "n": n,
+        "y_sum": float(y.sum()),
+        "y_log_y_sum": float(y_log_y.sum()),
+        "log_factorial_sum": float(gammaln(y + 1).sum()),
+        "exposure_sum": float(exposure.sum()),
+        "y_log_exposure_sum": float((y * log_exposure).sum()),
+    }
+
+
+def sum_poisson_fixed_sums(local_results: list[dict]) -> dict:
+    """Sum qualifying nodes' phase-1 fixed sums into the pooled totals."""
+    keys = ("n", "y_sum", "y_log_y_sum", "log_factorial_sum", "exposure_sum", "y_log_exposure_sum")
+    return {key: sum(r[key] for r in local_results) for key in keys}
+
+
+def poisson_null_model(fixed_sums: dict) -> tuple[float, float, float]:
+    """The intercept-only (+ fixed offset) Poisson MLE is exactly
+    `log(sum(y) / sum(exposure))`, so the null-model deviance and the starting
+    log-rate (IRLS's round-0 beta) are both available in closed form -- no iteration
+    needed for the null model.
+
+    Returns `(initial_log_rate, deviance_null, saturated_loglik)`.
+    """
+    y_sum = fixed_sums["y_sum"]
+    exposure_sum = fixed_sums["exposure_sum"]
+    global_rate = y_sum / exposure_sum if exposure_sum > 0 else 0.0
+    safe_rate = max(global_rate, 1e-6)
+    deviance_null = 2.0 * (
+        fixed_sums["y_log_y_sum"] - fixed_sums["y_log_exposure_sum"] - y_sum * math.log(safe_rate)
+    )
+    saturated_loglik = fixed_sums["y_log_y_sum"] - y_sum - fixed_sums["log_factorial_sum"]
+    return math.log(safe_rate), deviance_null, saturated_loglik
+
+
+def local_poisson_sums(
+    X: np.ndarray, y: np.ndarray, beta: np.ndarray | list[float], exposure: np.ndarray | None = None
+) -> dict:
+    """One node's one-round IRLS weighted sums for a Poisson GLM (log link), given the
+    current global `beta`.
+
+    `beta` is accepted as a plain list as well as an array: the node receives it as a
+    kwarg decoded from JSON (a federated call's input crosses the wire), so it's a
+    `list[float]` by the time it reaches here, not whatever type `central()` held it
+    as.
+
+    With `exposure` set, the model is `log(mu) = log(exposure) + X @ beta` instead of
+    `log(mu) = X @ beta` -- `log(exposure)` enters the linear predictor with a fixed
+    coefficient of 1 (an offset, not a fitted predictor). Every working-response/weight
+    calculation accounts for it, and it's subtracted back out of the working response
+    before regressing against `X`: `xtwx`/`xtwz` describe beta's contribution only.
+    With no `exposure`, this reduces exactly to the no-offset formulas (`exposure = 1`,
+    `log(exposure) = 0`).
+    """
+    n = len(y)
+    n_params = X.shape[1]
+    if n == 0:
+        return {
+            "n": 0,
+            "xtwx": np.zeros((n_params, n_params)).tolist(),
+            "xtwz": [0.0] * n_params,
+            "deviance": 0.0,
+            "pearson_ssq": 0.0,
+        }
+
+    exposure = np.ones(n) if exposure is None else exposure
+    offset = np.log(exposure)
+
+    beta_arr = np.asarray(beta, dtype=float)
+    eta = np.clip(offset + X @ beta_arr, -POISSON_ETA_CLIP, POISSON_ETA_CLIP)
+    mu = np.exp(eta)
+    mu_safe = np.clip(mu, 1e-10, None)
+
+    weight = mu_safe
+    working_response = eta + (y - mu_safe) / mu_safe
+    # The offset's contribution is fixed, not fitted -- regress only on X.
+    adjusted_response = working_response - offset
+
+    xtwx = (X * weight[:, None]).T @ X
+    xtwz = (X * weight[:, None]).T @ adjusted_response
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        y_log_ratio = np.where(y > 0, y * np.log(y / mu_safe), 0.0)
+    deviance = float(2.0 * np.sum(y_log_ratio - (y - mu_safe)))
+    pearson_ssq = float(np.sum((y - mu_safe) ** 2 / mu_safe))
+
+    return {
+        "n": n,
+        "xtwx": xtwx.tolist(),
+        "xtwz": xtwz.tolist(),
+        "deviance": deviance,
+        "pearson_ssq": pearson_ssq,
+    }
+
+
+def sum_poisson_sums(
+    local_results: list[dict], n_params: int
+) -> tuple[np.ndarray, np.ndarray, float, float, int]:
+    """Sum one IRLS round's per-node weighted sums into the pooled
+    `(XtWX, XtWz, deviance, pearson_ssq, n)`."""
+    xtwx_sum = np.zeros((n_params, n_params), dtype=float)
+    xtwz_sum = np.zeros(n_params, dtype=float)
+    deviance_sum = 0.0
+    pearson_ssq_sum = 0.0
+    n_total = 0
+    for r in local_results:
+        xtwx_sum += np.array(r["xtwx"], dtype=float)
+        xtwz_sum += np.array(r["xtwz"], dtype=float)
+        deviance_sum += float(r["deviance"])
+        pearson_ssq_sum += float(r["pearson_ssq"])
+        n_total += int(r["n"])
+    return xtwx_sum, xtwz_sum, deviance_sum, pearson_ssq_sum, n_total
+
+
+def fit_poisson_round(
+    xtwx_sum: np.ndarray, xtwz_sum: np.ndarray, beta_old: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """One IRLS round's pooled solve: `beta_new = (X'WX)^-1 X'Wz`.
+
+    Raises `InferenceError` (`RANK_DEFICIENT` or `SINGULAR_MATRIX`) -- same as
+    gaussian, never returns a beta computed on an ill-defined pooled design matrix.
+    Returns `(beta_new, delta)`, `delta = max(|beta_new - beta_old|)` -- the
+    convergence metric `v6core.iteration.run_iteration` checks against `tolerance`.
+    """
+    n_params = len(beta_old)
+    check_rank(xtwx_sum, n_params)
+    beta_new = safe_solve(xtwx_sum, xtwz_sum)
+    delta = float(np.max(np.abs(beta_new - beta_old)))
+    return beta_new, delta
+
+
+def poisson_covariance(xtwx_final: np.ndarray) -> np.ndarray:
+    """The coefficient covariance matrix after convergence: `(X'WX)^-1`, with no
+    dispersion scaling (Poisson's dispersion is fixed at 1, unlike gaussian's
+    data-estimated `sigma^2`)."""
+    return safe_inverse(xtwx_final)

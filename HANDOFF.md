@@ -8,25 +8,32 @@ this round so you don't have to re-discover them.
 
 ## Where things stand
 
-- **`descriptive_statistics` and `linear_regression` are ported**, both validated
-  end-to-end against a *live* 4-node vantage6 network (not just `MockAlgorithmClient`):
-  `make smoke IMAGE=<name>` passes against both the `healthy` and `faulty` dev-network
-  scenarios for each.
-  - `linear_regression` is the first algorithm built on the new shared GLM scaffold
+- **`descriptive_statistics`, `linear_regression` and `poisson_regression` are
+  ported**, all validated end-to-end against a *live* 4-node vantage6 network (not
+  just `MockAlgorithmClient`): `make smoke IMAGE=<name>` passes against both the
+  `healthy` and `faulty` dev-network scenarios for each.
+  - `linear_regression` is the first algorithm built on the shared GLM scaffold
     (`v6core.glm`, `v6core.inference`): gaussian family, identity link, converges in
     one round (an exact closed-form normal-equations solve, not an iterative
-    approximation). Fault isolation confirmed live: a node with a non-numeric
-    predictor column fails as a **whole node** (`NON_NUMERIC`), unlike
-    `descriptive_statistics`'s independent per-column statistics — every column here
-    feeds one shared design matrix, so there's no partial result to salvage from one
-    bad column. 155 tests total, repo-wide.
-- `packages/v6core/` now has nine modules: `envelope`, `provenance`, `coerce`, `spec`,
-  `participation`, `params`, `privacy`, `serialization` (from the first session), plus
-  **`glm` and `inference`**, added this session. **`v6core.iteration` (the shared
-  IRLS convergence-loop driver) is deliberately still not written** — gaussian IRLS
-  collapses to a single solve (identity link ⇒ weight 1, working response = y), so
-  there's nothing here to exercise a convergence loop against. Its first real consumer
-  is `poisson_regression` (next up); don't write it speculatively before that.
+    approximation).
+  - `poisson_regression` is the second, and the first to genuinely iterate: it's what
+    `v6core.iteration` (the shared IRLS convergence-loop driver, added this session)
+    was built against. Validated live through a real multi-round IRLS loop across 3
+    nodes (4 rounds on `healthy`, 3 on `faulty`) -- not just a single-round solve.
+    Exercises the `exposure_col` offset path and `v6core.inference`'s z-statistic/
+    `exp_fields=True` branch, both dormant in `linear_regression`.
+  - Fault isolation confirmed live for both: a node with a non-numeric predictor
+    column fails as a **whole node** (`NON_NUMERIC`), unlike
+    `descriptive_statistics`'s independent per-column statistics — every column feeds
+    one shared design matrix, so there's no partial result to salvage from one bad
+    column. 198 tests total, repo-wide.
+- `packages/v6core/` now has eleven modules: `envelope`, `provenance`, `coerce`,
+  `spec`, `participation`, `params`, `privacy`, `serialization` (from the first
+  session), `glm`, `inference` (added for `linear_regression`), and **`iteration`**
+  (added this session, for `poisson_regression`). Still not written: `standardize`,
+  `survival`, `evaluation`, `split` — wait for `logistic_regression`/`kaplan_meier`/
+  `cox_regression` to need them, same "prove it against a real consumer" rule that's
+  held for every module so far.
 - `dev-network/` and `runner/` (`v6run`) are unchanged from the first session (still
   working, still checked against `ideal4omop-poc/real-network`'s real-deployment
   requirements — see that section below, still accurate).
@@ -34,80 +41,95 @@ this round so you don't have to re-discover them.
   session). Bring it up with `make net-up` (defaults to `healthy`; `SCENARIO=faulty
   make net-up` for the fault-injection one) — or `make net-reset` if `net-up` fails
   with `UNIQUE constraint failed: organization.name` (see **Other known traps** below,
-  it's a known one, not a new bug).
+  it's a known one, not a new bug — it happened again this session too, from the
+  previous session's state; `net-reset` fixed it immediately).
 - `ruff format --check` / `ruff check` / `ty check` are all clean repo-wide. Keep them
   that way — `make lint` before every commit.
 
-## Suggested next step: `poisson_regression`, then `logistic_regression`, then survival
+## Suggested next step: `logistic_regression`, then survival
 
 AGENTS.md §3.4 and §14 specify what goes where and what to carry over from the legacy
-code — don't re-derive that. The order from the previous handoff still holds, now with
-one step done:
+code — don't re-derive that. The order from previous handoffs still holds, now with
+two of five steps done:
 
-1. ~~`v6core.glm` + `linear_regression`~~ **Done this session.**
-2. **`poisson_regression`** next — second GLM family, exercises:
-   - **genuine IRLS iteration** (Poisson's log link means weights/working-response
-     depend on the current beta) — this is where `v6core.iteration` finally gets a
-     real consumer. Build the convergence loop (`max_iterations`, `tolerance`, NaN/Inf
-     ⇒ `NUMERICAL_FAILURE`, non-convergence warning) *now*, against this algorithm,
-     not in the abstract.
-   - the `exposure_col` offset path (`log(mu) = log(exposure) + X @ beta`)
-   - `v6core.inference.coefficient_table`'s **z-statistic path** (`df_residual=None`)
-     and `exp_fields=True` — both exist in `inference.py` already but are only
-     exercised by `linear_regression`'s t-statistic/identity-link path so far; Poisson
-     is what proves the other branch isn't dead code.
-   - `v6core.glm` needs a `local_poisson_sums`/`fit_poisson`-shaped pair analogous to
-     the gaussian one, *plus* the iteration driver wrapping the round-trip (fan out one
-     round, aggregate, check convergence, repeat) — the legacy
-     `v6-infrastructure-sh/algorithms/poisson_regression/poisson_regression.py` is the
-     reference for the math (IRLS weights/working response, null-model deviance in
-     closed form, dispersion estimate); don't re-derive it from scratch.
-3. **`logistic_regression`** last of the GLM family — absorbs `admm_logistic_regression`
-   as the `l1_penalty > 0` path (§3.4). Hardest of the three: the ADMM z-update, "no
-   classical SEs under an L1 penalty" warning, and `v6core.evaluation` replacing the
-   legacy per-patient prediction collection.
+1. ~~`v6core.glm` + `linear_regression`~~ **Done.**
+2. ~~`v6core.iteration` + `poisson_regression`~~ **Done this session.**
+3. **`logistic_regression`** next — last of the GLM family, and the hardest:
+   - absorbs `admm_logistic_regression` as the `l1_penalty > 0` path (§3.4). The user
+     never chooses IRLS vs. ADMM; the method used is reported in `fit.method`. IRLS
+     (`l1_penalty == 0`, the default) reuses `v6core.iteration.run_iteration` the same
+     way `poisson_regression` does, just with the binomial family's weights/working
+     response instead of Poisson's — that path should be comparatively quick now that
+     the scaffold exists.
+   - the ADMM path is new ground: Boyd primal/dual convergence criterion, the L1
+     z-update, tens-to-hundreds of rounds (not IRLS's ~5-10) — decide whether
+     `v6core.iteration.run_iteration` genuinely fits ADMM's different round structure
+     or whether ADMM needs its own driver in `v6core.iteration` (a second function, not
+     a second module — the convergence-loop *shape* AGENTS.md §3.2 describes is one
+     concept, "iteration", even if IRLS and ADMM check convergence differently).
+   - with `l1_penalty > 0`: `std_error`/`p_value`/CIs are `null` with a warning
+     ("classical SEs aren't valid for penalised fits") — `v6core.inference.
+     coefficient_table` will need an all-null-but-estimate path for this, its first
+     real consumer.
+   - `v6core.evaluation` (binned AUC/ROC/calibration from §8.3) replaces the legacy
+     ADMM's per-patient prediction collection — needed once `evaluate: true` is
+     supported; could ship as a fast-follow if it meaningfully delays the rest.
 4. **`v6core.survival` + `kaplan_meier`** — binned risk/event counts, shared
    time-binning and risk-set-guard code the Cox port also needs.
 5. **`cox_regression`** last — ported from legacy `coxph` as-is per §8.1's exception,
    needs a regression test against the legacy `coxph` output (only possible once it
    exists to compare against).
 
-Use subagents for genuinely independent pieces (the IRLS math vs. datavalgen schema
-updates vs. test-data work can usually run in parallel). Don't delegate the *design*
-decisions (which checks move from legacy central-only to per-node, what the params
-model looks like, the module boundary between `v6core.glm`/`v6core.iteration`/
-`v6core.inference`) — do those yourself per AGENTS.md §13's checklist, then delegate
-implementation.
+Use subagents for genuinely independent pieces (IRLS math vs. datavalgen schema work
+vs. docs can run in parallel once the params/output shape is locked). Don't delegate
+the *design* decisions (which checks move from legacy central-only to per-node, what
+the params model looks like, whether ADMM shares `run_iteration` or gets its own
+function) — do those yourself per AGENTS.md §13's checklist, then delegate
+implementation. This session's poisson_regression work turned out tightly coupled
+enough (iteration driver → GLM math → algorithm package, each depending on the
+previous one's exact interface) that it was faster to do directly than to coordinate
+subagents across it — that may not hold for `logistic_regression`'s IRLS path (which
+mostly swaps in different per-round math against the *same* `v6core.iteration`
+interface) even if it still holds for the ADMM path.
 
 ## New gotchas (found this session, on top of the ones below)
 
-- **Multiple algorithms sharing test file names (`test_core.py`, `test_entrypoints.py`)
-  break pytest's default "prepend" import mode** once more than one algorithm exists —
-  `pytest` raises `import file mismatch` because two same-named modules with no
-  `__init__.py` collide. Fixed by adding `addopts = "--import-mode=importlib"` to the
-  root `pyproject.toml`'s `[tool.pytest.ini_options]`. Every future algorithm's
-  `tests/` dir can keep using the same file names; don't rename them or add
-  `__init__.py` files to work around this per-algorithm — the import-mode fix is
-  repo-wide and already in place.
-- **A grimoire/AGENTS.md conflict worth flagging explicitly** (AGENTS.md §0 says
-  grimoire wins and to flag conflicts, not silently resolve them): grimoire's
-  `coding/python.md` says "Use Polars for DataFrame operations, not pandas", but this
-  repo is pandas throughout (`@data(1)` hands a federated function a pandas
-  `DataFrame` — that's the vantage6 node boundary, not a choice this repo made) and
-  switching would be a repo-wide rewrite, not an incremental one. Flagged to the user
-  this session; pandas was kept pending an explicit decision. Don't silently "fix"
-  this by introducing polars into one new module — raise it again if it resurfaces.
+- **A `RoundOutcome`/`IterationResult` dataclass can carry non-JSON-safe values (a raw
+  `np.ndarray` in `diagnostics`, for instance) without issue** -- `v6core.iteration`
+  never serializes them; they stay in-process between rounds and are only unpacked by
+  the algorithm's own `build_result`-style function at the end. Don't feel compelled to
+  `.tolist()` everything that goes into `diagnostics`; only the `kwargs_fn` output
+  (which crosses the wire to a node) needs to be JSON-safe.
+- **`v6core.glm.local_poisson_sums`'s `beta` parameter is typed `np.ndarray | list[float]`,
+  not just `np.ndarray`** -- deliberately: the node-side function receives it as a
+  plain list (decoded from the task's JSON input), while `v6core` unit tests pass a
+  real array directly. `ty` catches this if you narrow the type back to `np.ndarray`
+  only; don't.
+- Still true from last session, carried forward: multiple algorithms sharing test file
+  names (`test_core.py`, `test_entrypoints.py`) needed
+  `addopts = "--import-mode=importlib"` in the root `pyproject.toml`; this is repo-wide
+  and already in place, so a third/fourth algorithm's tests don't need anything special.
+- Still open from last session: the grimoire/AGENTS.md pandas-vs-polars conflict
+  (AGENTS.md §0 says flag conflicts, not silently resolve them) -- pandas kept, user
+  confirmed. Don't revisit without the user raising it again.
 - **The node-level privacy floor for sufficient statistics is stricter than
-  `descriptive_statistics`'s pattern.** AGENTS.md §8.1 says a node should only release
-  a statistic computed on too few rows "when the node passes min_rows and
-  rows/events-per-parameter floors" — for `linear_regression` this means
-  `compute_local_sums` itself zeroes `X'X`/`X'y`/`y'y` (while still truthfully
-  reporting its row count, used only for participation accounting) when the node's own
-  row count doesn't clear *both* `min_rows` and `min_rows_per_parameter`
-  (`v6core.participation.min_rows_per_parameter_floor`). This is a real node-level
-  enforcement, not just central-side post-hoc exclusion like
-  `descriptive_statistics`'s `min_rows` floor — do the same for any future
-  sum/matrix-shaped federated statistic (Poisson's `X'WX`/`X'Wz` included).
+  `descriptive_statistics`'s pattern, and now has two real consumers confirming the
+  pattern holds.** AGENTS.md §8.1 says a node should only release a statistic computed
+  on too few rows "when the node passes min_rows and rows/events-per-parameter floors"
+  — both `linear_regression` and `poisson_regression` zero their sums
+  (`X'X`/`X'y`/`y'y` or `X'WX`/`X'Wz`/fixed sums) node-side when the node's own row
+  count doesn't clear *both* `min_rows` and `min_rows_per_parameter`
+  (`v6core.participation.min_rows_per_parameter_floor`), while still truthfully
+  reporting the row count itself (used only for participation accounting, never in the
+  output). Do the same for `logistic_regression`'s per-round sums.
+- **The user asked, reasonably, whether `min_rows_per_parameter` should require
+  explicit input or fall back to a sensible default.** It already falls back (like
+  every other privacy threshold here) — the gap was that the field description didn't
+  *say* when/how far it's reasonable to override it. Fixed by adding that guidance
+  directly in each algorithm's `params.py` (and from there into `README.md` and
+  `algorithm.json`, since `params.py` is the single source of truth, AGENTS.md §9.1).
+  Do the same for `logistic_regression`'s equivalent threshold — don't just copy the
+  default, copy the explanatory text too.
 
 ## Runner / real-network gotchas (from comparing against `ideal4omop-poc/real-network`)
 
@@ -187,15 +209,14 @@ anything other than the dev network, check these:
 ## Still unimplemented / open
 
 - `make store-json` (auto-generating `algorithm.json` from a params model) is a stub —
-  both images' `algorithm.json` are hand-written. Worth automating now that two
-  algorithms exist to generalize the pattern from (verified this session: vantage6's
+  every image's `algorithm.json` is hand-written. Worth automating now that three
+  algorithms exist to generalize the pattern from (verified last session: vantage6's
   `AlgorithmArgumentType` enum, in `vantage6.common.enum`, is the authoritative list of
-  valid `"type"` values for hand-written JSON too — `column`/`column_list` among them,
-  used by `linear_regression/algorithm.json`).
+  valid `"type"` values for hand-written JSON too — `column`/`column_list` among them).
 - Docker-in-CI for `make smoke` (standing up the full multi-container dev network
   inside a GitHub Actions job) is tracked but not investigated — see AGENTS.md §15.
   `make smoke` has only ever been run manually against the live dev network so far
-  (for both images, both scenarios).
+  (for all three images, both scenarios).
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.
@@ -203,8 +224,9 @@ anything other than the dev network, check these:
 ## Useful reference material (not part of this repo)
 
 - `/home/dev/source/public/work/v6-infrastructure-sh/algorithms` — the legacy
-  algorithms being ported (§14's subject); `poisson_regression/poisson_regression.py`
-  is the reference for the next port.
+  algorithms being ported (§14's subject); `admm_logistic_regression/` and
+  `logistic_regression/` (the FedAvg one, retired, don't port) are the reference for
+  the next port.
 - `/home/dev/source/public/work/v6-glm` — MDW's existing GLM prior art (a different
   architecture: `statsmodels`/`formulaic`-based, one `glm()` entrypoint behind a
   `family` string param, not the one-image-per-analysis model this repo uses) — useful

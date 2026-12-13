@@ -7,6 +7,7 @@ from v6core.inference import (
     coefficient_table,
     condition_number_warning,
     overall_f_test,
+    overall_lr_test,
     safe_inverse,
     safe_solve,
 )
@@ -88,3 +89,23 @@ def test_overall_f_test_computes_statistic_and_p_value():
     result = overall_f_test(rss=5.0, tss=20.0, n_predictors=2, df_residual=10)
     assert result["statistic"] == pytest.approx(((20.0 - 5.0) / 2) / (5.0 / 10))
     assert 0.0 <= result["p_value"] <= 1.0
+
+
+def test_overall_lr_test_no_predictors_returns_nulls():
+    result = overall_lr_test(deviance_null=10.0, deviance_fitted=10.0, n_predictors=0)
+    assert result["statistic"] is None
+    assert result["p_value"] is None
+
+
+def test_overall_lr_test_computes_statistic_and_p_value():
+    result = overall_lr_test(deviance_null=50.0, deviance_fitted=20.0, n_predictors=3)
+    assert result["statistic"] == pytest.approx(30.0)
+    assert 0.0 <= result["p_value"] <= 1.0
+
+
+def test_overall_lr_test_clamps_negative_statistic_to_zero():
+    # deviance_fitted should never exceed deviance_null in a correct fit, but clamp
+    # defensively against floating-point noise rather than reporting a negative
+    # statistic.
+    result = overall_lr_test(deviance_null=10.0, deviance_fitted=10.0001, n_predictors=1)
+    assert result["statistic"] == 0.0

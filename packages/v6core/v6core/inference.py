@@ -1,16 +1,16 @@
 """Coefficient tables, overall-fit tests, CIs, rank/condition-number checks (AGENTS.md §3.2).
 
-Shared across every regression family (gaussian now; binomial/Poisson/Cox once their
-images exist) so `_safe_inverse`/`_build_results_table`-style helpers aren't re-copied
-into each image the way they were in eight legacy files. The §9.3 `statistic`/
-`p_value` duality (t for linear regression, z for every other family) is the one
-documented cross-algorithm contract this module encodes ahead of a second consumer;
-everything else here is exercised directly by `linear_regression`.
+Shared across every regression family (gaussian and Poisson now; binomial/Cox once
+their images exist) so `_safe_inverse`/`_build_results_table`-style helpers aren't
+re-copied into each image the way they were in eight legacy files. The z-statistic
+path and `exp_fields=True` (dormant since `linear_regression` only exercises the
+t-statistic/identity-link path) and `overall_lr_test` are proven out by
+`poisson_regression`.
 """
 
 import numpy as np
+from scipy.stats import chi2, norm
 from scipy.stats import f as f_dist
-from scipy.stats import norm
 from scipy.stats import t as t_dist
 
 from v6core.envelope import CentralError
@@ -138,3 +138,16 @@ def overall_f_test(rss: float, tss: float, n_predictors: int, df_residual: int) 
     statistic = float("inf") if rss == 0 else ((tss - rss) / n_predictors) / (rss / df_residual)
     p_value = float(f_dist.sf(statistic, n_predictors, df_residual))
     return {"type": "F", "statistic": statistic, "df": n_predictors, "p_value": p_value}
+
+
+def overall_lr_test(deviance_null: float, deviance_fitted: float, n_predictors: int) -> dict:
+    """The §9.3 `fit.overall_test` block for a GLM fitted by deviance (Poisson now;
+    binomial/logistic later): a likelihood-ratio test of the fitted model against the
+    intercept-only (null) model, `2 * (loglik_fitted - loglik_null) = deviance_null -
+    deviance_fitted`, asymptotically chi-squared with `n_predictors` degrees of
+    freedom."""
+    if n_predictors <= 0:
+        return {"type": "LR", "statistic": None, "df": n_predictors, "p_value": None}
+    statistic = max(deviance_null - deviance_fitted, 0.0)
+    p_value = float(chi2.sf(statistic, n_predictors))
+    return {"type": "LR", "statistic": statistic, "df": n_predictors, "p_value": p_value}

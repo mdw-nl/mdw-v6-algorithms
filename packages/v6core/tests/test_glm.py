@@ -1,7 +1,19 @@
 import numpy as np
 import pytest
 
-from v6core.glm import build_design_matrix, fit_gaussian, local_gaussian_sums, sum_gaussian_sums
+from v6core.glm import (
+    build_design_matrix,
+    fit_gaussian,
+    fit_poisson_round,
+    local_gaussian_sums,
+    local_poisson_fixed_sums,
+    local_poisson_sums,
+    poisson_covariance,
+    poisson_null_model,
+    sum_gaussian_sums,
+    sum_poisson_fixed_sums,
+    sum_poisson_sums,
+)
 from v6core.inference import InferenceError
 
 
@@ -77,3 +89,109 @@ def test_fit_gaussian_raises_rank_deficient_for_collinear_predictors():
     with pytest.raises(InferenceError) as exc_info:
         fit_gaussian(xtx_sum, xty_sum, yty_sum, n_params=3, n_total=n_total)
     assert exc_info.value.code == "RANK_DEFICIENT"
+
+
+class TestPoisson:
+    def test_local_poisson_fixed_sums_empty_input_returns_zeros(self):
+        stats = local_poisson_fixed_sums(np.zeros(0))
+        assert stats == {
+            "n": 0,
+            "y_sum": 0.0,
+            "y_log_y_sum": 0.0,
+            "log_factorial_sum": 0.0,
+            "exposure_sum": 0.0,
+            "y_log_exposure_sum": 0.0,
+        }
+
+    def test_local_poisson_fixed_sums_no_exposure_matches_manual(self):
+        y = np.array([0.0, 2.0, 5.0])
+        stats = local_poisson_fixed_sums(y)
+
+        assert stats["n"] == 3
+        assert stats["y_sum"] == pytest.approx(7.0)
+        assert stats["exposure_sum"] == pytest.approx(3.0)  # exposure=1 per row
+        assert stats["y_log_exposure_sum"] == pytest.approx(0.0)  # log(1) == 0
+
+    def test_sum_poisson_fixed_sums_adds_across_nodes(self):
+        a = local_poisson_fixed_sums(np.array([1.0, 2.0]))
+        b = local_poisson_fixed_sums(np.array([3.0]))
+        totals = sum_poisson_fixed_sums([a, b])
+        assert totals["n"] == 3
+        assert totals["y_sum"] == pytest.approx(6.0)
+
+    def test_poisson_null_model_matches_closed_form_intercept_mle(self):
+        y = np.array([2.0, 4.0, 6.0, 8.0])  # mean = 5
+        fixed_sums = sum_poisson_fixed_sums([local_poisson_fixed_sums(y)])
+
+        initial_log_rate, deviance_null, saturated_loglik = poisson_null_model(fixed_sums)
+
+        assert initial_log_rate == pytest.approx(np.log(5.0))
+        assert deviance_null >= 0.0
+
+    def test_local_poisson_sums_no_offset_matches_manual_computation(self):
+        X = np.array([[1.0, 0.0], [1.0, 1.0]])
+        y = np.array([2.0, 5.0])
+        beta = np.array([0.0, 0.0])  # eta=0 -> mu=1 everywhere
+
+        stats = local_poisson_sums(X, y, beta)
+
+        mu = np.ones(2)
+        weight = mu
+        working_response = 0.0 + (y - mu) / mu
+        expected_xtwz = (X * weight[:, None]).T @ working_response
+        assert np.allclose(stats["xtwz"], expected_xtwz)
+        assert stats["n"] == 2
+
+    def test_local_poisson_sums_with_exposure_offset_reduces_correctly(self):
+        X = np.array([[1.0]])
+        y = np.array([4.0])
+        beta = np.array([0.0])
+        exposure = np.array([2.0])
+
+        stats = local_poisson_sums(X, y, beta, exposure=exposure)
+        # eta = log(2) + 0, mu = 2; deviance/weights should reflect the offset, not
+        # silently ignore it.
+        mu = 2.0
+        expected_deviance = 2.0 * (y[0] * np.log(y[0] / mu) - (y[0] - mu))
+        assert stats["deviance"] == pytest.approx(expected_deviance)
+
+    def test_local_poisson_sums_empty_input_returns_zeros(self):
+        stats = local_poisson_sums(np.zeros((0, 2)), np.zeros(0), np.zeros(2))
+        assert stats["n"] == 0
+        assert np.allclose(stats["xtwx"], 0.0)
+
+    def test_fit_poisson_round_recovers_rate_after_irls_convergence(self):
+        # y ~ Poisson(mu=5) for every row, no predictors beyond the intercept: IRLS
+        # should converge beta[0] to log(mean(y)).
+        rng = np.random.default_rng(0)
+        y = rng.poisson(lam=5.0, size=2000).astype(float)
+        X = build_design_matrix(np.zeros((len(y), 0)))  # intercept-only design matrix
+
+        beta = np.zeros(1)
+        for _ in range(25):
+            stats = local_poisson_sums(X, y, beta)
+            xtwx_sum, xtwz_sum, _, _, _ = sum_poisson_sums([stats], n_params=1)
+            beta_new, delta = fit_poisson_round(xtwx_sum, xtwz_sum, beta)
+            beta = beta_new
+            if delta <= 1e-10:
+                break
+
+        assert beta[0] == pytest.approx(np.log(y.mean()), abs=1e-6)
+
+    def test_fit_poisson_round_raises_rank_deficient_for_collinear_predictors(self):
+        x = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+        X = np.column_stack([np.ones(5), x, 2 * x + 1])
+        y = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+        beta = np.zeros(3)
+
+        stats = local_poisson_sums(X, y, beta)
+        xtwx_sum, xtwz_sum, _, _, _ = sum_poisson_sums([stats], n_params=3)
+
+        with pytest.raises(InferenceError) as exc_info:
+            fit_poisson_round(xtwx_sum, xtwz_sum, beta)
+        assert exc_info.value.code == "RANK_DEFICIENT"
+
+    def test_poisson_covariance_no_dispersion_scaling(self):
+        xtwx = np.eye(2) * 4.0
+        cov = poisson_covariance(xtwx)
+        assert np.allclose(cov, np.eye(2) * 0.25)

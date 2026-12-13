@@ -124,7 +124,7 @@ def aggregate_round(beta_old: np.ndarray, round_results: list[dict], n_params: i
     the round's pooled `X'WX` can't be solved -- propagates through
     `v6core.iteration.run_iteration` uncaught, same as any other fit-level failure.
     """
-    xtwx_sum, xtwz_sum, deviance_sum, pearson_ssq_sum, n_total, n_clipped_total = glm.sum_binomial_sums(
+    xtwx_sum, xtwz_sum, deviance_sum, pearson_ssq_sum, n_total, n_extreme_total = glm.sum_binomial_sums(
         round_results, n_params
     )
     beta_new, delta = glm.fit_binomial_round(xtwx_sum, xtwz_sum, beta_old)
@@ -136,7 +136,7 @@ def aggregate_round(beta_old: np.ndarray, round_results: list[dict], n_params: i
             "deviance": deviance_sum,
             "pearson_ssq": pearson_ssq_sum,
             "n_total": n_total,
-            "n_clipped": n_clipped_total,
+            "n_extreme": n_extreme_total,
         },
     )
 
@@ -159,7 +159,7 @@ def build_result(
     deviance_final = iteration_result.diagnostics["deviance"]
     pearson_ssq_final = iteration_result.diagnostics["pearson_ssq"]
     n_total = iteration_result.diagnostics["n_total"]
-    n_clipped_total = iteration_result.diagnostics["n_clipped"]
+    n_extreme_total = iteration_result.diagnostics["n_extreme"]
 
     df_residual = n_total - n_params
     if df_residual <= 0:
@@ -193,12 +193,13 @@ def build_result(
             "model doesn't fit the data well (lack of fit) or two or more predictors are highly "
             "correlated. Standard errors reported here are likely too small."
         )
-    if n_clipped_total > 0:
+    if n_extreme_total > 0:
         warnings.append(
-            f"{n_clipped_total} row(s) across qualifying organizations had a linear predictor "
-            "beyond the numerical stability bound, typically indicating (quasi-)separation: a "
-            "predictor perfectly or near-perfectly predicts the outcome. Coefficients for that "
-            "predictor are not reliable and may not represent a true maximum-likelihood estimate."
+            f"{n_extreme_total} row(s) across qualifying organizations have a fitted probability "
+            "within 0.1% of 0 or 1, typically indicating (quasi-)separation: a predictor perfectly "
+            "or near-perfectly predicts the outcome. Coefficients for that predictor are not "
+            "reliable and may not represent a true maximum-likelihood estimate, even if 'converged' "
+            "is true."
         )
 
     coefficients = inference.coefficient_table(beta, se, term_names, df_residual=None, exp_fields=True)

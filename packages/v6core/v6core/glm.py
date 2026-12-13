@@ -38,6 +38,14 @@ POISSON_ETA_CLIP = 30.0
 BINOMIAL_ETA_CLIP = 30.0
 MU_EPS = 1e-10
 
+# Separation-warning threshold, deliberately far looser than MU_EPS/the eta clip: a
+# row's fitted probability saturating near 0/1 is visible within a handful of IRLS
+# rounds (eta beyond ~7), long before beta grows large enough to actually hit
+# BINOMIAL_ETA_CLIP (empirically ~30 rounds on `datavalgen`'s `separation` profile --
+# well past the default `max_iterations`=25). Tying the separation warning to the eta
+# clip instead would silently miss it at the default round budget.
+SEPARATION_MU_THRESHOLD = 1e-3
+
 
 def build_design_matrix(predictor_values: np.ndarray) -> np.ndarray:
     """Prepend an intercept column of ones to an `(n, p)` array of predictor values."""
@@ -329,12 +337,13 @@ def local_binomial_sums(X: np.ndarray, y: np.ndarray, beta: np.ndarray | list[fl
     `beta` is accepted as a plain list as well as an array, same reason as
     `local_poisson_sums`: it crosses the wire as JSON.
 
-    `n_clipped` counts rows whose raw (pre-clip) linear predictor already exceeded
-    `BINOMIAL_ETA_CLIP` -- a node-local, non-traceable *count*, safe to release like any
-    other sum. `central()` turns a nonzero total into a (quasi-)separation warning: once
-    `eta` saturates the clip bound, further IRLS rounds stop changing that row's
-    contribution, so the fit still converges to a *stable* `beta`, just not to the
-    unbounded MLE separation implies.
+    `n_extreme` counts rows whose fitted probability is within `SEPARATION_MU_THRESHOLD`
+    of 0 or 1 -- a node-local, non-traceable *count*, safe to release like any other
+    sum. `central()` turns a nonzero total into a (quasi-)separation warning. This is
+    deliberately decoupled from `BINOMIAL_ETA_CLIP` (purely a numerical-overflow guard):
+    a saturated fitted probability is visible within a handful of IRLS rounds, long
+    before beta grows large enough to actually hit the eta clip -- keying the warning
+    off the clip instead would silently miss it within a realistic `max_iterations`.
     """
     n = len(y)
     n_params = X.shape[1]
@@ -345,12 +354,11 @@ def local_binomial_sums(X: np.ndarray, y: np.ndarray, beta: np.ndarray | list[fl
             "xtwz": [0.0] * n_params,
             "deviance": 0.0,
             "pearson_ssq": 0.0,
-            "n_clipped": 0,
+            "n_extreme": 0,
         }
 
     beta_arr = np.asarray(beta, dtype=float)
-    raw_eta = X @ beta_arr
-    eta = np.clip(raw_eta, -BINOMIAL_ETA_CLIP, BINOMIAL_ETA_CLIP)
+    eta = np.clip(X @ beta_arr, -BINOMIAL_ETA_CLIP, BINOMIAL_ETA_CLIP)
     mu = 1.0 / (1.0 + np.exp(-eta))
     mu_safe = np.clip(mu, MU_EPS, 1.0 - MU_EPS)
 
@@ -364,7 +372,7 @@ def local_binomial_sums(X: np.ndarray, y: np.ndarray, beta: np.ndarray | list[fl
     # deviance_i = -2*loglik_i with no y*log(y/mu) term to guard against log(0).
     deviance = float(-2.0 * np.sum(y * np.log(mu_safe) + (1.0 - y) * np.log(1.0 - mu_safe)))
     pearson_ssq = float(np.sum((y - mu_safe) ** 2 / weight))
-    n_clipped = int(np.sum(np.abs(raw_eta) > BINOMIAL_ETA_CLIP))
+    n_extreme = int(np.sum((mu_safe < SEPARATION_MU_THRESHOLD) | (mu_safe > 1.0 - SEPARATION_MU_THRESHOLD)))
 
     return {
         "n": n,
@@ -372,7 +380,7 @@ def local_binomial_sums(X: np.ndarray, y: np.ndarray, beta: np.ndarray | list[fl
         "xtwz": xtwz.tolist(),
         "deviance": deviance,
         "pearson_ssq": pearson_ssq,
-        "n_clipped": n_clipped,
+        "n_extreme": n_extreme,
     }
 
 
@@ -380,21 +388,21 @@ def sum_binomial_sums(
     local_results: list[dict], n_params: int
 ) -> tuple[np.ndarray, np.ndarray, float, float, int, int]:
     """Sum one IRLS round's per-node weighted sums into the pooled
-    `(XtWX, XtWz, deviance, pearson_ssq, n, n_clipped)`."""
+    `(XtWX, XtWz, deviance, pearson_ssq, n, n_extreme)`."""
     xtwx_sum = np.zeros((n_params, n_params), dtype=float)
     xtwz_sum = np.zeros(n_params, dtype=float)
     deviance_sum = 0.0
     pearson_ssq_sum = 0.0
     n_total = 0
-    n_clipped_total = 0
+    n_extreme_total = 0
     for r in local_results:
         xtwx_sum += np.array(r["xtwx"], dtype=float)
         xtwz_sum += np.array(r["xtwz"], dtype=float)
         deviance_sum += float(r["deviance"])
         pearson_ssq_sum += float(r["pearson_ssq"])
         n_total += int(r["n"])
-        n_clipped_total += int(r["n_clipped"])
-    return xtwx_sum, xtwz_sum, deviance_sum, pearson_ssq_sum, n_total, n_clipped_total
+        n_extreme_total += int(r["n_extreme"])
+    return xtwx_sum, xtwz_sum, deviance_sum, pearson_ssq_sum, n_total, n_extreme_total
 
 
 def fit_binomial_round(

@@ -92,14 +92,17 @@ organizations) is logistic/Cox-specific -- see AGENTS.md §9.3.
   rank. Refuses to fit (`TOO_FEW_OBSERVATIONS`) if the pooled total leaves zero or
   negative residual degrees of freedom, regardless of `min_events_per_parameter`.
 - **(Quasi-)separation** (a predictor that perfectly or near-perfectly predicts the
-  outcome -- see `datavalgen`'s `separation` profile): `eta` and `mu` are clipped for
-  numerical stability (`v6core.glm.BINOMIAL_ETA_CLIP`/`MU_EPS`), same mechanism
-  Poisson/Cox use. Rather than diverge or crash, IRLS reaches a stable (if large)
-  fixed point once every affected row's linear predictor saturates the clip bound.
-  `central()` counts these rows (`n_clipped`) and surfaces a clear warning naming the
-  likely cause -- `fit.converged: true` at that point is **not** a confident MLE, just
-  a numerically stable stopping place; the warning is the signal to distrust the
-  affected coefficient(s), not the convergence flag.
+  outcome -- see `datavalgen`'s `separation` profile): `eta`/`mu` are clipped purely
+  for numerical safety (`v6core.glm.BINOMIAL_ETA_CLIP`/`MU_EPS`, same mechanism
+  Poisson/Cox use), so IRLS never diverges to NaN/Inf. The separation *warning* is a
+  separate, deliberately looser signal: `central()` counts rows whose fitted
+  probability lands within 0.1% of 0 or 1 (`v6core.glm.SEPARATION_MU_THRESHOLD`) and
+  surfaces a clear warning naming the likely cause. This is keyed off fitted
+  probabilities, not the eta clip, because a separating predictor saturates fitted
+  probabilities within a handful of IRLS rounds -- long before beta grows large enough
+  to actually reach the eta clip bound (empirically, dozens of rounds past the default
+  `max_iterations`). The warning fires (and `fit.converged` is usually still `false`)
+  well before that point.
 - `fit.model_specific.dispersion` (Pearson chi-squared over residual degrees of
   freedom) is reported with a warning above 1.5 -- a value well above 1 usually means
   lack of fit or strongly correlated predictors, which makes the reported standard

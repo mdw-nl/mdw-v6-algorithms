@@ -245,21 +245,33 @@ class TestBinomial:
         expected_xtwz = (X * weight[:, None]).T @ working_response
         assert np.allclose(stats["xtwz"], expected_xtwz)
         assert stats["n"] == 2
-        assert stats["n_clipped"] == 0
+        assert stats["n_extreme"] == 0
 
     def test_local_binomial_sums_empty_input_returns_zeros(self):
         stats = local_binomial_sums(np.zeros((0, 2)), np.zeros(0), np.zeros(2))
         assert stats["n"] == 0
         assert np.allclose(stats["xtwx"], 0.0)
-        assert stats["n_clipped"] == 0
+        assert stats["n_extreme"] == 0
 
-    def test_local_binomial_sums_counts_rows_beyond_the_eta_clip(self):
+    def test_local_binomial_sums_counts_rows_with_saturated_fitted_probability(self):
         X = np.array([[1.0], [1.0]])
         y = np.array([1.0, 0.0])
-        beta = np.array([100.0])  # eta=100, way past the +-30 clip bound
+        beta = np.array([100.0])  # eta=100, way past the +-30 clip bound -> extreme
 
         stats = local_binomial_sums(X, y, beta)
-        assert stats["n_clipped"] == 2
+        assert stats["n_extreme"] == 2
+
+    def test_local_binomial_sums_flags_extreme_probability_well_before_the_eta_clip(self):
+        # eta=10 isn't anywhere near BINOMIAL_ETA_CLIP (30), but mu=sigmoid(10) is
+        # already ~0.99995 -- within SEPARATION_MU_THRESHOLD of 1. This is the case the
+        # eta-clip-based count used to miss (only ~30 IRLS rounds in on a separable
+        # fixture, past the default max_iterations=25).
+        X = np.array([[1.0], [1.0]])
+        y = np.array([1.0, 0.0])
+        beta = np.array([10.0])
+
+        stats = local_binomial_sums(X, y, beta)
+        assert stats["n_extreme"] == 2
 
     def test_fit_binomial_round_recovers_intercept_after_irls_convergence(self):
         # y ~ Bernoulli(p=0.3) for every row, no predictors beyond the intercept: IRLS

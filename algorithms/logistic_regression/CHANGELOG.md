@@ -26,9 +26,15 @@ path only. The ADMM path (`l1_penalty > 0`, replacing the legacy
   `_derive_binary` onto this repo's error codes (`INVALID_PARAM`/`NON_NUMERIC`/
   `NON_BINARY`), for `outcome_representation`.
 - A defined, non-crashing (quasi-)separation behavior: `eta`/`mu` clipping
-  (`v6core.glm.BINOMIAL_ETA_CLIP`/`MU_EPS`) lets IRLS reach a stable fixed point
-  instead of diverging, and the number of affected rows (`n_clipped`) is surfaced as a
-  clear warning rather than a silently overconfident `converged: true`.
+  (`v6core.glm.BINOMIAL_ETA_CLIP`/`MU_EPS`) keeps IRLS numerically safe, and a
+  separate, deliberately looser signal (`v6core.glm.SEPARATION_MU_THRESHOLD`: rows
+  whose fitted probability lands within 0.1% of 0 or 1, counted as `n_extreme`) drives
+  a clear warning -- decoupled from the eta clip specifically because a separating
+  predictor saturates fitted probabilities within a handful of IRLS rounds, long
+  before beta grows large enough to reach the clip bound (empirically, well past the
+  default `max_iterations`). An earlier version of this keyed the warning off the eta
+  clip directly and silently failed to fire at the default round budget -- caught
+  before this was committed.
 
 ### Fixed (vs. the legacy algorithm, AGENTS.md §14)
 - `X'WX`/`X'Wz` (per round) and the phase-1 fixed sums now have a node-level

@@ -144,20 +144,43 @@ class TestOutcomeRepresentation:
 class TestSeparation:
     """AGENTS.md §4's `separation.csv`: `separable_marker` perfectly predicts `event`.
 
-    Defined behavior (not a crash, not a special error code): `eta`/`mu` are clipped,
-    so IRLS still reaches a stable (if large) fixed point once every row's linear
-    predictor saturates the clip bound -- reported with a clear warning naming the
-    affected rows, not silently as a confident, "converged" fit.
+    Defined behavior (not a crash, not a special error code): `eta`/`mu` are clipped
+    for numerical safety, so IRLS never diverges to NaN/Inf. The separation *warning*
+    is deliberately keyed off fitted probabilities saturating near 0/1
+    (`v6core.glm.SEPARATION_MU_THRESHOLD`), not off the (much later-triggered) eta
+    clip -- a predictor that perfectly separates the outcome pushes fitted
+    probabilities to the extremes within a handful of rounds, well before beta grows
+    large enough to actually hit the clip bound (empirically confirmed: beta needs
+    ~30 rounds to get there on this fixture, past the default `max_iterations`=25).
+    Using the default here (not an inflated override) is the point of this test --
+    it's what a researcher who didn't know about separation would actually run.
     """
 
-    def test_separation_converges_to_a_stable_fit_with_a_warning_not_a_crash(self, separation_df):
+    # logistic_regression/params.py's real default -- this test's whole point is to
+    # check the product's actual default surfaces the warning, not whatever value
+    # `_fit_federated`'s own helper signature happens to default to for convenience.
+    PRODUCT_DEFAULT_MAX_ITERATIONS = 25
+
+    def test_separation_is_not_a_crash_and_surfaces_a_clear_warning_at_default_settings(self, separation_df):
         federated = _fit_federated(
             [separation_df],
             predictor_cols=["separable_marker"],
-            max_iterations=50,
+            max_iterations=self.PRODUCT_DEFAULT_MAX_ITERATIONS,
         )
 
-        assert federated["fit"]["converged"] is True
+        assert any("separation" in w.lower() for w in federated["warnings"])
+
+    def test_separation_warning_fires_well_before_the_eta_clip_is_reached(self, separation_df):
+        # At the default max_iterations=25, IRLS hasn't converged yet (beta is still
+        # growing) -- the separation warning must still fire from the extreme-mu
+        # signal, not depend on reaching the eta-clip-saturated fixed point.
+        federated = _fit_federated(
+            [separation_df],
+            predictor_cols=["separable_marker"],
+            max_iterations=self.PRODUCT_DEFAULT_MAX_ITERATIONS,
+        )
+
+        assert federated["fit"]["converged"] is False
         assert any("separation" in w.lower() for w in federated["warnings"])
 
 

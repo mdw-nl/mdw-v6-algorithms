@@ -26,7 +26,7 @@ from v6core.participation import ParticipationError, min_rows_per_parameter_floo
 from v6core.privacy import PrivacyParamError, resolve_threshold
 
 ALGORITHM_NAME = "poisson_regression"
-ALGORITHM_VERSION = "0.1.0"
+ALGORITHM_VERSION = "0.1.1"
 
 
 def _v6core_version() -> str:
@@ -184,7 +184,10 @@ def central(client: AlgorithmClient, **raw_params) -> dict:
         return result.to_dict()
 
     # 'restart_without' may have dropped organizations mid-iteration (AGENTS.md §7.3)
-    # -- reflect that in participation instead of leaving phase 1's "included" stale.
+    # -- reflect that in participation instead of leaving phase 1's "included" stale,
+    # and recompute the fixed sums over the surviving set so the null-model deviance
+    # (and everything derived from it: the LR test, AIC) is comparable to the fitted
+    # deviance, which `aggregate_round` already narrowed to the surviving organizations.
     if iteration_result.dropped:
         failed.update(iteration_result.dropped)
         final_included = set(iteration_result.organizations)
@@ -196,6 +199,9 @@ def central(client: AlgorithmClient, **raw_params) -> dict:
             ).to_dict()
             for org_id in org_name_by_id
         ]
+        fixed_sums_total = glm.sum_poisson_fixed_sums(
+            [usable_results[org_id] for org_id in iteration_result.organizations]
+        )
 
     try:
         fit = core.build_result(iteration_result, fixed_sums_total, params.predictor_cols)

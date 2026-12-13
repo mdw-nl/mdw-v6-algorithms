@@ -141,6 +141,59 @@ class TestFaultInjection:
         assert any("did not converge" in w for w in result["warnings"])
 
 
+class TestRestartWithoutFixedSums:
+    """Regression test for a bug the advisor caught before this was committed: when
+    'restart_without' drops an organization mid-iteration, `fixed_sums_total` must be
+    recomputed over the surviving organizations. Otherwise the null-model deviance (and
+    the LR test/AIC derived from it) would be computed over a different, larger row set
+    than the fitted deviance -- a silently wrong result, not an error.
+
+    `v6core.iteration.run_iteration` itself has no natural way to fail only after
+    phase 1 in a deterministic mock test (every org's per-round call behaves
+    identically across rounds), so this wraps the real `run_iteration` and simulates
+    the drop happening before round 1 -- which exercises exactly the code path in
+    `entrypoints.central()` that handles `iteration_result.dropped`, without needing to
+    fake the loop's internals.
+    """
+
+    def test_dropped_org_fixed_sums_match_surviving_set_not_the_original(
+        self, three_healthy_shards, monkeypatch
+    ):
+        import poisson_regression.entrypoints as entrypoints
+        from v6core.iteration import IterationResult
+
+        real_run_iteration = entrypoints.run_iteration
+
+        def fake_run_iteration(client_arg, *, organizations, **kwargs):
+            survivors = organizations[:-1]
+            dropped_id = organizations[-1]
+            real_result = real_run_iteration(client_arg, organizations=survivors, **kwargs)
+            return IterationResult(
+                state=real_result.state,
+                converged=real_result.converged,
+                iterations=real_result.iterations,
+                organizations=real_result.organizations,
+                dropped={**real_result.dropped, dropped_id: "NODE_FAILED"},
+                diagnostics=real_result.diagnostics,
+            )
+
+        baseline = _central(_mock_client(three_healthy_shards), on_node_failure="restart_without")
+        reference = _central(_mock_client(three_healthy_shards[:2]), on_node_failure="restart_without")
+
+        monkeypatch.setattr(entrypoints, "run_iteration", fake_run_iteration)
+        dropped_run = _central(_mock_client(three_healthy_shards), on_node_failure="restart_without")
+
+        assert dropped_run["result"]["fit"]["null_deviance"] == pytest.approx(
+            reference["result"]["fit"]["null_deviance"], rel=1e-6
+        )
+        # Sanity check the test is actually sensitive to the bug: the 2-org and 3-org
+        # null deviances are genuinely different, so a stale `fixed_sums_total` would
+        # have failed the assertion above instead of passing it vacuously.
+        assert dropped_run["result"]["fit"]["null_deviance"] != pytest.approx(
+            baseline["result"]["fit"]["null_deviance"], rel=1e-6
+        )
+
+
 class TestProvenanceGuard:
     def test_compute_local_row_stats_cannot_be_called_directly_on_a_real_client(self, healthy_df):
         class _FakeTokenClient:

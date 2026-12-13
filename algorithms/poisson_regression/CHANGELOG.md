@@ -40,3 +40,13 @@ through the new `v6core.iteration`).
 ### Not included
 - The binomial family and the ADMM path (`l1_penalty > 0`) -- `logistic_regression`'s
   subject, next up.
+
+## 0.1.1 - 2026-12-13
+
+### Fixed
+- `on_node_failure="restart_without"`: when an organization was dropped mid-iteration,
+  `central()` recomputed participation but not `fixed_sums_total` -- the null-model
+  deviance (and everything derived from it: the LR test, AIC) was still being computed
+  over the pre-drop row set while the fitted deviance reflected only the survivors.
+  `fixed_sums_total` is now recomputed over `iteration_result.organizations` whenever a
+  drop occurs.

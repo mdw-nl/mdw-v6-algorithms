@@ -773,7 +773,7 @@ wheels = [
 
 [[package]]
 name = "poisson-regression"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "algorithms/poisson_regression" }
 dependencies = [
     { name = "numpy" },

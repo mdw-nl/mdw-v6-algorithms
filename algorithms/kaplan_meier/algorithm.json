@@ -1,0 +1,164 @@
+{
+  "name": "kaplan_meier",
+  "description": "Federated Kaplan-Meier survival curve (binned risk/event counts) with Greenwood's-formula CIs",
+  "documentation_url": "https://github.com/mdw-nl/mdw-v6-algorithms/blob/main/algorithms/kaplan_meier/README.md",
+  "image": "ghcr.io/mdw-nl/mdw-v6-algorithms/kaplan_meier",
+  "code_url": "https://github.com/mdw-nl/mdw-v6-algorithms/tree/main/algorithms/kaplan_meier",
+  "vantage6_version": "4.14.0",
+  "partitioning": "horizontal",
+  "functions": [
+    {
+      "name": "central",
+      "display_name": "Kaplan-Meier survival curve",
+      "description": "Compute a binned Kaplan-Meier survival curve across every participating node, combined to the pooled curve.",
+      "standalone": true,
+      "databases": [{ "name": "default", "description": "The dataset to compute the curve on." }],
+      "arguments": [
+        {
+          "name": "time_col",
+          "display_name": "Time column",
+          "description": "Non-negative numeric time-to-event/censoring duration column.",
+          "type": "column",
+          "has_default_value": false,
+          "default_value": "",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "event_col",
+          "display_name": "Event column",
+          "description": "Binary (0/1) event column, or a column 'event_representation' derives to 0/1 (1 = event observed, 0 = censored).",
+          "type": "column",
+          "has_default_value": false,
+          "default_value": "",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "event_representation",
+          "display_name": "Event representation",
+          "description": "How to derive a 0/1 event indicator from 'event_col' when it isn't already binary: {'mode': 'presence'|'equals'|'isin', ...}. Omit it if 'event_col' is already 0/1.",
+          "type": "json",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "time_resolution",
+          "display_name": "Time resolution",
+          "description": "Bin width for the survival curve's time steps, in the same units as 'time_col'. Leave unset for the recommended default (30).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "risk_set_min_change",
+          "display_name": "Risk-set minimum change",
+          "description": "If fewer than this many individuals left the pooled risk set since the last released time step, that step is held and its events folded forward. 1 (default) never holds anything.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": "1",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "max_held_event_fraction",
+          "display_name": "Maximum held event fraction",
+          "description": "Aborts the run if the fraction of events folded into a held step by 'risk_set_min_change' exceeds this. Omit it for no limit.",
+          "type": "float",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "filters",
+          "display_name": "Filters",
+          "description": "Row filters applied before computing the curve: equality, isin, or a {gte,gt,lte,lt} range.",
+          "type": "json",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "organizations",
+          "display_name": "Organizations",
+          "description": "Organization names to include; omit for every organization.",
+          "type": "organization_list",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_organizations",
+          "display_name": "Minimum organizations",
+          "description": "Quorum: fewer qualifying organizations (in either phase) is a clean QUORUM_NOT_MET error.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": "1",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_rows",
+          "display_name": "Minimum rows per node",
+          "description": "Per-node floor on usable rows; below it, that node is excluded. Defaults to the repo-wide privacy default (5).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_events",
+          "display_name": "Minimum events per node",
+          "description": "Per-node floor on usable events; below it, that node is excluded. Defaults to the repo-wide privacy default (10).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "timeout_s",
+          "display_name": "Timeout (seconds)",
+          "description": "Seconds to wait for each node before it's marked TIMEOUT.",
+          "type": "float",
+          "has_default_value": true,
+          "default_value": "300",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        }
+      ]
+    }
+  ]
+}

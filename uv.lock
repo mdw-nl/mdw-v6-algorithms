@@ -10,6 +10,7 @@ resolution-markers = [
 [manifest]
 members = [
     "descriptive-statistics",
+    "kaplan-meier",
     "linear-regression",
     "logistic-regression",
     "mdw-v6-algorithms",
@@ -478,6 +479,29 @@ wheels = [
 ]
 
 [[package]]
+name = "kaplan-meier"
+version = "0.1.0"
+source = { editable = "algorithms/kaplan_meier" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pydantic" },
+    { name = "scipy" },
+    { name = "v6core" },
+    { name = "vantage6-algorithm-tools" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26.0" },
+    { name = "pandas", specifier = ">=2.2.0,<3" },
+    { name = "pydantic", specifier = ">=2.6.0" },
+    { name = "scipy", specifier = ">=1.12.0" },
+    { name = "v6core", editable = "packages/v6core" },
+    { name = "vantage6-algorithm-tools", specifier = "==4.14.0" },
+]
+
+[[package]]
 name = "linear-regression"
 version = "0.1.0"
 source = { editable = "algorithms/linear_regression" }
@@ -590,6 +614,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "descriptive-statistics" },
+    { name = "kaplan-meier" },
     { name = "linear-regression" },
     { name = "logistic-regression" },
     { name = "node-data-schema" },
@@ -612,6 +637,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "descriptive-statistics", editable = "algorithms/descriptive_statistics" },
+    { name = "kaplan-meier", editable = "algorithms/kaplan_meier" },
     { name = "linear-regression", editable = "algorithms/linear_regression" },
     { name = "logistic-regression", editable = "algorithms/logistic_regression" },
     { name = "node-data-schema", editable = "datavalgen/schemas/node_data" },

@@ -52,6 +52,7 @@ CENTRAL_ERROR_CODES = frozenset(
         "NUMERICAL_FAILURE",
         "TOO_FEW_OBSERVATIONS",
         "INVALID_PARAM",
+        "MAX_HELD_EVENT_FRACTION_EXCEEDED",
     }
 )
 

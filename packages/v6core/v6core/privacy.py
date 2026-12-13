@@ -12,7 +12,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class PrivacyThresholds:
-    """Defaults match the legacy code's values (AGENTS.md §8.4): cell count 5, min_events 10."""
+    """Defaults match the legacy code's values (AGENTS.md §8.4): cell count 5, min_events 10,
+    time_resolution 30 (the legacy kaplan_meier's `step_days`)."""
 
     min_cell_count: int = 5
     min_rows: int = 5
@@ -20,6 +21,7 @@ class PrivacyThresholds:
     min_rows_per_parameter: int = 10
     min_events_per_parameter: int = 10
     max_categories: int = 20
+    time_resolution: int = 30
 
 
 DEFAULTS = PrivacyThresholds()
@@ -33,6 +35,7 @@ ABSOLUTE_MINIMUMS: dict[str, int] = {
     "min_rows_per_parameter": 1,
     "min_events_per_parameter": 1,
     "max_categories": 2,
+    "time_resolution": 7,
 }
 
 

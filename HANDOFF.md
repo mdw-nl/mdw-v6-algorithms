@@ -8,6 +8,53 @@ this round so you don't have to re-discover them.
 
 ## Where things stand
 
+- **`kaplan_meier` is ported, the first algorithm on the new `v6core.survival`
+  module.** Validated live against both dev-network scenarios (`make smoke
+  IMAGE=kaplan_meier`): `healthy` (alpha/beta/gamma included, `delta` the
+  node-less org correctly times out rather than hanging) and `faulty` (`alpha`'s
+  `broken` profile is fine here -- KM only needs `time_to_event`/`event`, which
+  that profile doesn't break; `beta`'s `few_events` profile is correctly excluded
+  via the new `BELOW_MIN_EVENTS` floor; `gamma` included; `delta` times out).
+  - Two fixed fan-out phases, no `v6core.iteration` loop -- there's no convergence
+    to iterate to, just "learn the row/event counts and local max time" then "report
+    at-risk/event counts over the shared grid." `v6core.survival` (new module:
+    `build_time_grid`, `local_risk_event_counts`, `aggregate_risk_event_counts`,
+    `apply_risk_set_guard`, `kaplan_meier_curve`) has no vantage6 imports, same
+    purity rule as `v6core.glm`/`v6core.iteration`.
+  - **The legacy risk-set guard's "central-only" bug (AGENTS.md §14) was
+    deliberately left central-only, by explicit user decision this session, not
+    silently preserved.** A per-node version would need each node to
+    independently re-time its own small-delta events onto the shared grid every
+    node must otherwise report on identically for sums to stay exact (AGENTS.md
+    §3.1/§10.1) -- merging bins differently per node breaks that invariant. The
+    guard runs once, centrally, on the pooled curve; the per-node half of the
+    protection is the ordinary `min_rows`/`min_events` floor (already applied
+    before the guard ever runs). If this needs revisiting, it's a design
+    discussion, not a quick fix -- read `kaplan_meier/README.md`'s "Privacy"
+    section first.
+  - `time_resolution` (the legacy `step_days`) is now a first-class
+    `v6core.privacy` threshold (default 30, absolute minimum 7), not a bare
+    algorithm parameter -- same pattern as `min_rows`/`min_events`/etc.
+  - **Caught by the advisor, not by first-pass testing: AGENTS.md §14's "exact
+    per-node maximum time" fix needs to happen *node-side*, not just by excluding
+    it from the final output/logs.** The first version withheld `max_time` below
+    the floors and never logged or released it in the final result -- but still
+    returned the *exact* value in the phase-1 envelope that crosses the wire to
+    the aggregator, which is itself traceable (AGENTS.md §8: "enforce privacy
+    inside the image," not by relying on who gets to see which artifact).
+    `local_time_range` now caps it to `time_resolution`
+    (`v6core.survival.cap_to_resolution`) before it ever leaves the node -- same
+    place `descriptive_statistics` caps `minmax`, which is the precedent that
+    should have caught this the first time. If you add a per-node value that's
+    only used *internally* (never meant for the final output) to a new algorithm,
+    that's not an exemption from the floors/capping rules -- ask "does this cross
+    the wire at all," not "does this reach the published result."
+  - Deliberately **not** ported: the legacy noise injection (`noise_type`/`snr`/
+    `random_seed`) -- it's itself one of the bugs this port fixes (a fresh seed
+    was echoed back in the output when unset), and keying noise on a request
+    parameter is the opposite of AGENTS.md §8.4's guidance. Also not implemented:
+    stratified curves (`group_by`) -- no shipped algorithm uses it yet. Both are
+    scoped out, not forgotten; see `kaplan_meier/CHANGELOG.md`.
 - **`descriptive_statistics`, `linear_regression` and `poisson_regression` are
   ported**, all validated end-to-end against a *live* 4-node vantage6 network (not
   just `MockAlgorithmClient`): `make smoke IMAGE=<name>` passes against both the
@@ -96,27 +143,29 @@ this round so you don't have to re-discover them.
       genuinely correct, not trivially correct. If you add a similar
       equals-pooled-style check for `cox_regression`, shard it from the start.
   - 286 tests total, repo-wide (up from 249 after increment 1).
-- `packages/v6core/` now has thirteen modules: `envelope`, `provenance`, `coerce`,
+- `packages/v6core/` now has fourteen modules: `envelope`, `provenance`, `coerce`,
   `spec`, `participation`, `params`, `privacy`, `serialization`, `glm`, `inference`,
-  `iteration`, and **`standardize`** (new this session). Still not written:
-  `survival`, `evaluation`, `split` — those wait for `kaplan_meier`/`cox_regression`,
-  same "prove it against a real consumer" rule that's held for every module so far.
+  `iteration`, `standardize`, and **`survival`** (new this session). Still not
+  written: `evaluation`, `split` — those wait for a federated-evaluation consumer
+  and `cox_regression`'s train/validation split needs, respectively, same "prove it
+  against a real consumer" rule that's held for every module so far.
+- 331 tests total, repo-wide (up from 286 after `logistic_regression`'s ADMM
+  increment: +22 `packages/v6core/tests/test_survival.py`, +23
+  `algorithms/kaplan_meier/tests/`).
 - `dev-network/` and `runner/` (`v6run`) are unchanged from earlier sessions (still
   working, still checked against `ideal4omop-poc/real-network`'s real-deployment
   requirements — see that section below, still accurate).
 - **The dev network is currently stopped** (`make net-down` was run at the end of this
-  session). Bring it up with `make net-up` (defaults to `healthy`; `SCENARIO=faulty
+  session, after `make smoke IMAGE=kaplan_meier` passed against both `healthy` and
+  `faulty`). Bring it up with `make net-up` (defaults to `healthy`; `SCENARIO=faulty
   make net-up` for the fault-injection one) — or `make net-reset` if `net-up` fails
   with `UNIQUE constraint failed: organization.name` (see **Other known traps** below,
-  it's a known one, not a new bug — it happened again this session too, from the
-  previous session's state; `net-reset` fixed it immediately). Prefer `make net-reset`
-  over `make net-up` outright when switching scenarios or picking this up cold — it's
-  what actually cleared the stale state this time, `net-up` alone 500'd on the
-  reimport.
+  it's a known one, not a new bug). Prefer `make net-reset` over `make net-up` outright
+  when switching scenarios or picking this up cold.
 - `ruff format --check` / `ruff check` / `ty check` are all clean repo-wide. Keep them
   that way — `make lint` before every commit.
 
-## Suggested next step: survival (`kaplan_meier`, then `cox_regression`)
+## Suggested next step: `cox_regression`
 
 AGENTS.md §3.4 and §14 specify what goes where and what to carry over from the legacy
 code — don't re-derive that. The order from previous handoffs still holds:
@@ -127,8 +176,11 @@ code — don't re-derive that. The order from previous handoffs still holds:
    increments.** See "Where things stand" above for what each one added. The legacy
    `admm_logistic_regression` is now fully absorbed; its sibling `logistic_regression`
    (FedAvg) stays retired, don't port it.
-4. **`v6core.survival` + `kaplan_meier`** — binned risk/event counts, shared
-   time-binning and risk-set-guard code the Cox port also needs.
+4. ~~`v6core.survival` + `kaplan_meier`~~ **Done.** See "Where things stand" above,
+   especially the risk-set-guard design decision (central-only, deliberately) before
+   you touch Cox's own risk-set jump guard — read it as a design discussion, not a
+   precedent to blindly copy; Cox's exact-event-times shape may or may not hit the
+   same per-node-aggregation tension.
 5. **`cox_regression`** last — ported from legacy `coxph` as-is per §8.1's exception,
    needs a regression test against the legacy `coxph` output (only possible once it
    exists to compare against). `coxph`'s `test_standardization.py` invariance-test
@@ -153,6 +205,23 @@ that interface is locked.
 
 ## New gotchas (found this session, on top of the ones below)
 
+- **Flagging, not resolving: grimoire's `testing.md` says "write tests as plain
+  functions, not inside classes," but every existing test file in this repo (11 of
+  21 before this session) groups related tests in `Test*` classes.** AGENTS.md §0
+  says grimoire wins on conflicts and to flag them so this file can be fixed --
+  this one hasn't been resolved either way yet. `kaplan_meier`'s and
+  `v6core/tests/test_survival.py`'s new tests matched the repo's existing
+  mixed convention this session (plain functions for standalone cases, a class
+  only to group a cohesive sub-topic, mirroring `test_glm.py`/`test_coerce.py`)
+  rather than picking a side unilaterally. Resolve this with the user before the
+  next algorithm's tests, one way or the other, instead of letting it drift
+  further.
+- **A privacy threshold's `resolve_threshold(name, requested)` is already generic
+  by field name** (`v6core/privacy.py`'s `PrivacyThresholds` dataclass + `getattr`)
+  **-- adding a new one (`time_resolution`, this session) needs zero changes to
+  `resolve_threshold` itself**, only a new dataclass field + `ABSOLUTE_MINIMUMS`
+  entry. Don't go looking for a signature to extend if you add another threshold
+  later (e.g. something Cox-specific); there isn't one.
 - **A dropped-organization recompute bug is easy to introduce and easy to miss**:
   anything derived from a pooled "phase 1" total (fixed sums, null deviance, `n_events`)
   must be recomputed over the *surviving* organizations if `on_node_failure=

@@ -96,13 +96,23 @@ organizations) is logistic/Cox-specific -- see AGENTS.md §9.3.
   for numerical safety (`v6core.glm.BINOMIAL_ETA_CLIP`/`MU_EPS`, same mechanism
   Poisson/Cox use), so IRLS never diverges to NaN/Inf. The separation *warning* is a
   separate, deliberately looser signal: `central()` counts rows whose fitted
-  probability lands within 0.1% of 0 or 1 (`v6core.glm.SEPARATION_MU_THRESHOLD`) and
-  surfaces a clear warning naming the likely cause. This is keyed off fitted
-  probabilities, not the eta clip, because a separating predictor saturates fitted
-  probabilities within a handful of IRLS rounds -- long before beta grows large enough
-  to actually reach the eta clip bound (empirically, dozens of rounds past the default
-  `max_iterations`). The warning fires (and `fit.converged` is usually still `false`)
-  well before that point.
+  probability lands within 0.1% of 0 or 1 (`v6core.glm.SEPARATION_MU_THRESHOLD`), and
+  warns once that count passes a small floor
+  (`logistic_regression.core.SEPARATION_WARNING_MIN_FRACTION`, 1% -- just enough to
+  screen out the handful of tail rows an unremarkable large-`n` fit always has). This
+  is keyed off fitted probabilities, not the eta clip, because a separating predictor
+  saturates fitted probabilities within a handful of IRLS rounds -- long before beta
+  grows large enough to actually reach the eta clip bound (empirically, dozens of
+  rounds past the default `max_iterations`).
+  **This is a heuristic flag to check for separation, not a detector of it.** There is
+  no summary statistic that cleanly tells quasi-separation apart from a legitimately
+  very strong (but finite, correctly estimated) predictor -- both saturate fitted
+  probabilities near 0/1, just at different rates, and mainstream packages (R's `glm`
+  among them) accept the same ambiguity rather than pretend to resolve it. The warning
+  text is phrased accordingly ("check for separation", not "this fit is wrong") --
+  confirmed, not assumed: a coefficient of 8 on an otherwise unremarkable predictor
+  saturates ~85% of rows yet still converges to the exact MLE with a normal, finite
+  standard error (`tests/test_core.py::TestStrongPredictorIsNotMisidentifiedAsUnreliable`).
 - `fit.model_specific.dispersion` (Pearson chi-squared over residual degrees of
   freedom) is reported with a warning above 1.5 -- a value well above 1 usually means
   lack of fit or strongly correlated predictors, which makes the reported standard

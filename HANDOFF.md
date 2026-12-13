@@ -176,13 +176,26 @@ plumbing are more independent of each other than IRLS's pieces were.
   reference" test immediately, the same shape as both `poisson_regression`'s and
   `logistic_regression`'s `TestRestartWithoutFixedSums`.
 - **For a genuinely new numerical edge case (like binomial's quasi-separation), run the
-  actual numbers by hand before writing the test or deciding the warning text.** It
-  would have been easy to *guess* that clipped `eta` produces a stable fixed point
-  (plausible-sounding) without checking -- instead, a quick manual IRLS loop against
-  `separation.csv` confirmed it empirically (beta grows for ~30 rounds, then every row
-  saturates the clip bound simultaneously and the fit stops changing). Don't skip this
-  step for Cox's equivalent risk (near-tied event times, likely a Newton-Raphson
-  analogue) when that port comes up.
+  actual numbers by hand before writing the test or deciding the warning text -- and
+  then keep checking after the first version looks plausible.** This one took three
+  passes, each caught by testing a *specific counter-scenario*, not by more reasoning:
+  (1) a clipped-`eta`-based count that was plausible but silently never fired within
+  the default `max_iterations` (caught by tracing the actual round-by-round numbers);
+  (2) a fitted-probability-based count with an unconditional "coefficients are not
+  reliable" message, which false-positived on a legitimately strong (coefficient=8),
+  correctly-converged, statsmodels-matching predictor (caught by constructing that
+  exact counter-example, not by inspecting the first fixture harder). The final
+  version: a low floor (1%) purely to screen trivial tail noise, and wording that says
+  "check for separation" rather than "this fit is wrong" -- because **there is no
+  summary statistic that cleanly separates quasi-separation from a very strong real
+  effect**, confirmed by a three-point sweep (coefficients 1.5/8/∞-equivalent gave
+  23%/85%/100% of rows "extreme", no clean gap anywhere). Don't try to find a cleaner
+  discriminator later without a counter-example disproving whatever threshold you pick
+  first -- a condition-number-based signal looked tempting (true separation: cond
+  ~7000; the strong-but-real case: cond ~22) but is an unverified threshold guess on a
+  different axis, not a solved problem; a reasonable thing to investigate for Cox's
+  equivalent risk (near-tied event times) if it comes up, but don't assume it
+  generalizes without the same sweep-and-counter-example treatment.
 - **A `RoundOutcome`/`IterationResult` dataclass can carry non-JSON-safe values (a raw
   `np.ndarray` in `diagnostics`, for instance) without issue** -- `v6core.iteration`
   never serializes them; they stay in-process between rounds and are only unpacked by

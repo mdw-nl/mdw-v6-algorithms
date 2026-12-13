@@ -26,15 +26,21 @@ path only. The ADMM path (`l1_penalty > 0`, replacing the legacy
   `_derive_binary` onto this repo's error codes (`INVALID_PARAM`/`NON_NUMERIC`/
   `NON_BINARY`), for `outcome_representation`.
 - A defined, non-crashing (quasi-)separation behavior: `eta`/`mu` clipping
-  (`v6core.glm.BINOMIAL_ETA_CLIP`/`MU_EPS`) keeps IRLS numerically safe, and a
-  separate, deliberately looser signal (`v6core.glm.SEPARATION_MU_THRESHOLD`: rows
-  whose fitted probability lands within 0.1% of 0 or 1, counted as `n_extreme`) drives
-  a clear warning -- decoupled from the eta clip specifically because a separating
-  predictor saturates fitted probabilities within a handful of IRLS rounds, long
-  before beta grows large enough to reach the clip bound (empirically, well past the
-  default `max_iterations`). An earlier version of this keyed the warning off the eta
-  clip directly and silently failed to fire at the default round budget -- caught
-  before this was committed.
+  (`v6core.glm.BINOMIAL_ETA_CLIP`/`MU_EPS`) keeps IRLS numerically safe. A separate,
+  deliberately looser signal -- rows whose fitted probability lands within 0.1% of 0
+  or 1 (`v6core.glm.SEPARATION_MU_THRESHOLD`), above a 1% floor
+  (`core.SEPARATION_WARNING_MIN_FRACTION`) -- drives a **heuristic flag, not a
+  detector**: there is no summary statistic that cleanly tells quasi-separation apart
+  from a legitimately very strong (but finite, correctly estimated) predictor, so the
+  warning text says "check for separation", not "this fit is wrong" (confirmed against
+  both a true-separation fixture and a strong-but-real predictor that still matches
+  `statsmodels` exactly, before settling on the wording).
+
+  Two iterations before landing here, both caught in review rather than shipped
+  silently: an eta-clip-based count that only fired ~30 IRLS rounds in (silently
+  missing it within the default `max_iterations`=25), then an unconditional
+  "coefficients are not reliable" message that false-positived on the strong-but-real
+  case above.
 
 ### Fixed (vs. the legacy algorithm, AGENTS.md §14)
 - `X'WX`/`X'Wz` (per round) and the phase-1 fixed sums now have a node-level

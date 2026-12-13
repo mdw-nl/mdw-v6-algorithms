@@ -23,6 +23,16 @@ from v6core.participation import min_events_per_parameter_floor
 
 DISPERSION_WARNING_THRESHOLD = 1.5
 
+# A low floor, not a discriminator: there is no summary statistic that cleanly tells
+# apart (quasi-)separation from a legitimately very strong (but finite, correctly
+# estimated) predictor -- both saturate fitted probabilities near 0/1, just at
+# different rates, and real packages (R's glm among them) accept the same ambiguity
+# rather than pretend to resolve it. This floor only screens out the handful of tail
+# rows an otherwise unremarkable large-N fit will always have; it is not meant to (and
+# cannot) filter out every legitimately strong predictor -- see `build_result`'s
+# warning text, which is phrased as "check for this", not "this is wrong".
+SEPARATION_WARNING_MIN_FRACTION = 0.01
+
 
 def _clean_data(
     df: pd.DataFrame,
@@ -193,13 +203,15 @@ def build_result(
             "model doesn't fit the data well (lack of fit) or two or more predictors are highly "
             "correlated. Standard errors reported here are likely too small."
         )
-    if n_extreme_total > 0:
+    extreme_fraction = n_extreme_total / n_total
+    if extreme_fraction >= SEPARATION_WARNING_MIN_FRACTION:
         warnings.append(
-            f"{n_extreme_total} row(s) across qualifying organizations have a fitted probability "
-            "within 0.1% of 0 or 1, typically indicating (quasi-)separation: a predictor perfectly "
-            "or near-perfectly predicts the outcome. Coefficients for that predictor are not "
-            "reliable and may not represent a true maximum-likelihood estimate, even if 'converged' "
-            "is true."
+            f"{n_extreme_total} row(s) ({extreme_fraction:.1%}) across qualifying organizations "
+            "have a fitted probability within 0.1% of 0 or 1. If a predictor (near-)perfectly "
+            "separates the outcome, the reported coefficients may not be a true maximum-likelihood "
+            "estimate even though the fit reports 'converged': true -- check for that. This is a "
+            "heuristic flag, not a definitive detector: a legitimately strong (but finite) "
+            "predictor can also trigger it."
         )
 
     coefficients = inference.coefficient_table(beta, se, term_names, df_residual=None, exp_fields=True)

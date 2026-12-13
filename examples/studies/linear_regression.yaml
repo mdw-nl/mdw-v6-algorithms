@@ -1,0 +1,18 @@
+# Runs against the dev network (AGENTS.md §9.5): `uv run v6run run
+# examples/studies/linear_regression.yaml`.
+#
+# `image` pins this to the locally pushed dev build (`make push-local
+# IMAGE=linear_regression`) rather than a released semver tag -- once this image has a
+# real release, drop `image` and bump `version` instead.
+profile: dev
+collaboration: mdw-dev
+initiating_org: alpha
+algorithm: linear_regression
+version: 0.1.0
+image: localhost:5151/linear_regression:dev
+params:
+  predictor_cols: [age, num_visits]
+  outcome_col: time_to_event
+  min_organizations: 1
+  timeout_s: 120
+output: results/linear_regression

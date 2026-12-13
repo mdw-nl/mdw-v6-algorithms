@@ -15,7 +15,7 @@ it tracks current status, the recommended next step, and gotchas already discove
 | Image | Status | Method |
 |---|---|---|
 | `descriptive_statistics` | done | Per-node sufficient statistics, combined centrally to the exact pooled value |
-| `linear_regression` | not yet ported | `v6core.glm`, gaussian family |
+| `linear_regression` | done | `v6core.glm`, gaussian family (converges in one round) |
 | `logistic_regression` | not yet ported | `v6core.glm`, binomial family (+ ADMM when `l1_penalty > 0`) |
 | `poisson_regression` | not yet ported | `v6core.glm`, poisson family |
 | `kaplan_meier` | not yet ported | Binned risk/event counts |
@@ -52,14 +52,14 @@ docker/              # the shared base image every algorithm image builds from
 
 ## Status / known gaps
 
-- Only `descriptive_statistics` is ported so far; the other five images in the table
-  above are tracked follow-up work.
+- `descriptive_statistics` and `linear_regression` are ported so far; the other four
+  images in the table above are tracked follow-up work.
 - The dev network's algorithm store couldn't be validated in every environment (see
   [`dev-network/README.md`](dev-network/README.md)) — the rest of the network (server,
   UI, nodes, local registry) doesn't depend on it and has been fully validated,
   including against a real vantage6 node (not just the mock client).
 - `make store-json` (regenerating `algorithm.json` from an algorithm's params model)
-  isn't implemented yet; `descriptive_statistics/algorithm.json` is hand-written.
+  isn't implemented yet; both images' `algorithm.json` are hand-written.
 - Standing up the dev network inside CI (`make smoke` automated, not just run
   manually) is open — see AGENTS.md §15.
 

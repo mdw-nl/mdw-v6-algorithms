@@ -3,7 +3,7 @@ name = "mdw-v6-algorithms"
 version = "0.1.0"
 description = "Standard, reusable vantage6 algorithms for MDW projects"
 requires-python = ">=3.13,<3.14"
-dependencies = ["v6core", "descriptive_statistics", "node-data-schema", "numpy", "v6run"]
+dependencies = ["v6core", "descriptive_statistics", "linear_regression", "node-data-schema", "numpy", "v6run"]
 
 [tool.uv]
 dev-dependencies = [
@@ -12,6 +12,7 @@ dev-dependencies = [
     "ty>=0.0.1a0",
     "vantage6==4.14.0",
     "vantage6-algorithm-tools==4.14.0",
+    "statsmodels>=0.14.0",
 ]
 
 # Everything installable in this repo is a workspace member, so `make setup`
@@ -28,11 +29,18 @@ members = [
 [tool.uv.sources]
 v6core = { workspace = true }
 descriptive_statistics = { workspace = true }
+linear_regression = { workspace = true }
 node-data-schema = { workspace = true }
 v6run = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = ["packages/v6core/tests", "algorithms", "runner/tests"]
+# Every algorithm's tests/ dir uses the same file names (test_core.py,
+# test_entrypoints.py) with no __init__.py, which collide as top-level module names
+# once more than one algorithm exists under the same `pytest` run (prelude import
+# mode imports by bare file path). importlib mode imports each by its full file path
+# instead, so same-named test modules in different directories never collide.
+addopts = "--import-mode=importlib"
 
 [tool.ruff]
 line-length = 110
@@ -42,7 +50,7 @@ target-version = "py313"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["v6core", "descriptive_statistics", "v6run"]
+known-first-party = ["v6core", "descriptive_statistics", "linear_regression", "v6run"]
 
 [tool.ty.environment]
 python-version = "3.13"

@@ -1,0 +1,140 @@
+"""Coefficient tables, overall-fit tests, CIs, rank/condition-number checks (AGENTS.md §3.2).
+
+Shared across every regression family (gaussian now; binomial/Poisson/Cox once their
+images exist) so `_safe_inverse`/`_build_results_table`-style helpers aren't re-copied
+into each image the way they were in eight legacy files. The §9.3 `statistic`/
+`p_value` duality (t for linear regression, z for every other family) is the one
+documented cross-algorithm contract this module encodes ahead of a second consumer;
+everything else here is exercised directly by `linear_regression`.
+"""
+
+import numpy as np
+from scipy.stats import f as f_dist
+from scipy.stats import norm
+from scipy.stats import t as t_dist
+
+from v6core.envelope import CentralError
+
+CONDITION_NUMBER_WARNING_THRESHOLD = 1e10
+
+
+class InferenceError(Exception):
+    """A pooled fit cannot proceed (AGENTS.md §7.1's central-side codes)."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+    def to_central_error(self, scope: str = "node") -> CentralError:
+        return CentralError(self.code, scope, self.message)
+
+
+def check_rank(matrix: np.ndarray, n_params: int) -> int:
+    """Return `matrix`'s rank; raise `InferenceError(RANK_DEFICIENT)` if it's short.
+
+    `scipy.linalg.solve` only raises for an *exactly* singular matrix, which
+    floating-point noise makes vanishingly rare even for predictors that are
+    perfectly collinear in theory (it emits a warning and returns a numerically
+    unstable answer instead) -- rank is the correct check for "this system has no
+    unique solution", not whether `solve()` happened to raise.
+    """
+    rank = int(np.linalg.matrix_rank(matrix))
+    if rank < n_params:
+        raise InferenceError(
+            "RANK_DEFICIENT",
+            f"The pooled design matrix is rank-deficient (rank={rank}, expected {n_params}) -- "
+            "likely two or more predictors are perfectly (or near-perfectly) collinear once "
+            "every organization's data is combined. Refusing to fit.",
+        )
+    return rank
+
+
+def safe_solve(matrix: np.ndarray, vector: np.ndarray) -> np.ndarray:
+    """`matrix @ x = vector`, or `InferenceError(SINGULAR_MATRIX)` instead of a raw `LinAlgError`."""
+    try:
+        return np.linalg.solve(matrix, vector)
+    except np.linalg.LinAlgError as exc:
+        raise InferenceError(
+            "SINGULAR_MATRIX",
+            "The pooled design matrix is singular; refusing to fit with an ill-defined solution.",
+        ) from exc
+
+
+def safe_inverse(matrix: np.ndarray) -> np.ndarray:
+    """`matrix^-1`, falling back to the Moore-Penrose pseudo-inverse if it's exactly singular."""
+    try:
+        return np.linalg.inv(matrix)
+    except np.linalg.LinAlgError:
+        return np.linalg.pinv(matrix)
+
+
+def condition_number_warning(
+    matrix: np.ndarray, *, threshold: float = CONDITION_NUMBER_WARNING_THRESHOLD
+) -> str | None:
+    """A warning string if `matrix`'s condition number is large (or non-finite), else `None`."""
+    cond = float(np.linalg.cond(matrix))
+    if not np.isfinite(cond) or cond > threshold:
+        return (
+            f"Design matrix is poorly conditioned (condition number={cond:.2e}); coefficients and "
+            "standard errors may be unreliable. This usually means two or more predictors are "
+            "highly correlated (or nearly constant) once every organization's data is combined."
+        )
+    return None
+
+
+def coefficient_table(
+    beta: np.ndarray,
+    se: np.ndarray,
+    term_names: list[str],
+    *,
+    df_residual: int | None,
+    exp_fields: bool = False,
+) -> list[dict]:
+    """The §9.3 `coefficients` list.
+
+    `statistic` is t when `df_residual` is a positive int (a dispersion estimated from
+    the data, as gaussian regression does), z otherwise (every family with a fixed
+    dispersion of 1). `exp_fields` fills in `exp_estimate`/`exp_ci_lower`/
+    `exp_ci_upper` for a log/logit link; they're `None` for an identity link.
+    """
+    with np.errstate(divide="ignore", invalid="ignore"):
+        statistic = np.divide(beta, se, out=np.zeros_like(beta), where=se > 0)
+
+    if df_residual is not None and df_residual > 0:
+        p_values = 2.0 * t_dist.sf(np.abs(statistic), df_residual)
+        crit = float(t_dist.ppf(0.975, df_residual))
+    else:
+        p_values = 2.0 * norm.sf(np.abs(statistic))
+        crit = float(norm.ppf(0.975))
+
+    ci_lower = beta - crit * se
+    ci_upper = beta + crit * se
+
+    rows = []
+    for i, term in enumerate(term_names):
+        rows.append(
+            {
+                "term": term,
+                "estimate": float(beta[i]),
+                "std_error": float(se[i]),
+                "statistic": float(statistic[i]),
+                "p_value": float(p_values[i]),
+                "ci_lower": float(ci_lower[i]),
+                "ci_upper": float(ci_upper[i]),
+                "exp_estimate": float(np.exp(beta[i])) if exp_fields else None,
+                "exp_ci_lower": float(np.exp(ci_lower[i])) if exp_fields else None,
+                "exp_ci_upper": float(np.exp(ci_upper[i])) if exp_fields else None,
+            }
+        )
+    return rows
+
+
+def overall_f_test(rss: float, tss: float, n_predictors: int, df_residual: int) -> dict:
+    """The §9.3 `fit.overall_test` block for a gaussian fit: an F-test of every
+    predictor jointly against the intercept-only model."""
+    if n_predictors <= 0 or tss <= 0 or df_residual <= 0:
+        return {"type": "F", "statistic": None, "df": n_predictors, "p_value": None}
+    statistic = float("inf") if rss == 0 else ((tss - rss) / n_predictors) / (rss / df_residual)
+    p_value = float(f_dist.sf(statistic, n_predictors, df_residual))
+    return {"type": "F", "statistic": statistic, "df": n_predictors, "p_value": p_value}

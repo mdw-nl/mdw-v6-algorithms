@@ -91,3 +91,15 @@ def check_quorum(n_included: int, min_organizations: int) -> None:
             f"Only {n_included} organization(s) qualify, but 'min_organizations' requires "
             f"at least {min_organizations}.",
         )
+
+
+def min_rows_per_parameter_floor(n_params: int, min_rows_per_parameter: int) -> int:
+    """The minimum usable rows needed for `n_params` fitted parameters (AGENTS.md
+    §9.1's `min_rows_per_parameter`, replacing the legacy `max_pct_vars_vs_obs`
+    inverted percentage). One formula, applied **per organization** both node-side (to
+    decide whether a node's own sums are reliable enough to release at all, AGENTS.md
+    §8.1) and centrally (to label *why* a node that already zeroed its own sums was
+    excluded, for `participation`) -- not a separate pooled-total check: the
+    unconditional guard against a pooled fit with too few residual degrees of freedom
+    lives in `v6core.glm.fit_gaussian` instead, and doesn't scale with this value."""
+    return n_params * min_rows_per_parameter

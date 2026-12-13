@@ -31,6 +31,7 @@ NODE_ERROR_CODES = frozenset(
         "INVALID_VALUE",
         "EMPTY_AFTER_FILTER",
         "BELOW_MIN_ROWS",
+        "BELOW_MIN_ROWS_PER_PARAMETER",
         "BELOW_MIN_EVENTS",
         "SUPPRESSED",
         "NOT_SUBTASK",

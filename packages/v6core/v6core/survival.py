@@ -1,8 +1,11 @@
 """Shared survival-analysis building blocks (AGENTS.md §3.4): time binning, the
-risk-set merge guard, and the Kaplan-Meier product-limit estimator. Pure, no
-vantage6 imports (§3.1) -- `kaplan_meier` is the first consumer; `cox_regression`
-is expected to share the risk-set-guard shape later, not this module's binning
-(Cox uses exact event times, not a fixed grid).
+risk-set guard (one flavor per consumer), and the Kaplan-Meier product-limit
+estimator. Pure, no vantage6 imports (§3.1). `kaplan_meier` uses the binned grid
+functions (`build_time_grid`/`local_risk_event_counts`/`apply_risk_set_guard`);
+`cox_regression` uses exact event times instead of a fixed grid, so it has its own
+`apply_cox_risk_set_guard` rather than reusing the binned one -- same guarding
+principle (hold a thin release), different aggregate shape (weighted sums over an
+irregular time axis, not simple counts over a uniform one).
 
 Event derivation itself isn't here: `v6core.coerce.derive_binary_outcome` already
 covers it (every binary-outcome algorithm, including this one, shares it).
@@ -154,6 +157,89 @@ def apply_risk_set_guard(
     return (
         out_risk,
         out_events,
+        {"steps_held": int(held_mask.sum()), "held_event_fraction": held_event_fraction},
+    )
+
+
+def apply_cox_risk_set_guard(
+    agg1: np.ndarray,
+    agg2: np.ndarray,
+    agg3: np.ndarray,
+    at_risk_counts: np.ndarray,
+    freq: np.ndarray,
+    min_change: int,
+    max_held_event_fraction: float | None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict]:
+    """`cox_regression`'s risk-set guard, over exact unique event times rather than
+    `apply_risk_set_guard`'s fixed grid.
+
+    At each unique event time, `agg1` (risk-set size, exp-weighted), `agg2` (the
+    exp-weighted covariate sum, a vector per time) and `agg3` (the exp-weighted
+    second-moment matrix, one per time) are released fresh every Newton-Raphson
+    round. If exactly one individual left the risk set since the last released
+    snapshot, `(agg2(t) - agg2(t')) / (agg1(t) - agg1(t'))` recovers that
+    individual's exact covariate vector -- the same "two releases differing by one
+    patient" leak as `apply_risk_set_guard`'s, but on weighted sums instead of plain
+    counts. `min_change` holds (repeats) the previous snapshot whenever fewer than
+    that many individuals departed since the last release.
+
+    Unlike `apply_risk_set_guard`, nothing needs folding forward: holding
+    `(agg1, agg2, agg3)` stale *is* the correct thing to score the partial
+    likelihood against at a held time, not a quantity with a total to conserve
+    (there's no `n_events`-equivalent array being guarded here -- `freq`, the event
+    count per unique time from phase 1, is only used below to measure how many
+    events were scored against a held snapshot).
+
+    Runs once, centrally, on the pooled arrays -- same reasoning as
+    `apply_risk_set_guard`: every node reports on the same globally-shared unique
+    event times, so a per-node version would need each node to independently
+    decide which times to hold, breaking that shared-index invariant. The per-node
+    `min_rows`/`min_events`/`min_events_per_parameter` floor is the per-node half
+    of this protection.
+
+    Raises `SurvivalError` if `max_held_event_fraction` is given and the fraction
+    of events scored against a held snapshot exceeds it.
+
+    Returns `(agg1, agg2, agg3, guard_stats)` where `guard_stats` is
+    `{"steps_held": int, "held_event_fraction": float}`.
+    """
+    n_times = len(at_risk_counts)
+    held_mask = np.zeros(n_times, dtype=bool)
+    out_agg1 = np.array(agg1, dtype=float, copy=True)
+    out_agg2 = np.array(agg2, dtype=float, copy=True)
+    out_agg3 = np.array(agg3, dtype=float, copy=True)
+
+    if min_change > 1 and n_times > 0:
+        last_released_count = at_risk_counts[0]
+        for i in range(1, n_times):
+            departed = last_released_count - at_risk_counts[i]
+            if departed < min_change:
+                out_agg1[i] = out_agg1[i - 1]
+                out_agg2[i] = out_agg2[i - 1]
+                out_agg3[i] = out_agg3[i - 1]
+                held_mask[i] = True
+            else:
+                last_released_count = at_risk_counts[i]
+
+    total_events = float(np.asarray(freq).sum())
+    held_event_fraction = float(np.asarray(freq)[held_mask].sum()) / total_events if total_events > 0 else 0.0
+    if (
+        max_held_event_fraction is not None
+        and held_mask.any()
+        and held_event_fraction > max_held_event_fraction
+    ):
+        raise SurvivalError(
+            "MAX_HELD_EVENT_FRACTION_EXCEEDED",
+            f"{held_event_fraction:.1%} of events were scored against a risk-set snapshot held by "
+            f"the 'risk_set_min_change' guard, exceeding 'max_held_event_fraction'="
+            f"{max_held_event_fraction:.1%}. Lower 'risk_set_min_change' or raise "
+            "'max_held_event_fraction' to proceed.",
+        )
+
+    return (
+        out_agg1,
+        out_agg2,
+        out_agg3,
         {"steps_held": int(held_mask.sum()), "held_event_fraction": held_event_fraction},
     )
 

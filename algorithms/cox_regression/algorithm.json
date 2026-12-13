@@ -1,0 +1,212 @@
+{
+  "name": "cox_regression",
+  "description": "Federated Cox proportional hazards regression (Newton-Raphson on the partial likelihood, exact event times)",
+  "documentation_url": "https://github.com/mdw-nl/mdw-v6-algorithms/blob/main/algorithms/cox_regression/README.md",
+  "image": "ghcr.io/mdw-nl/mdw-v6-algorithms/cox_regression",
+  "code_url": "https://github.com/mdw-nl/mdw-v6-algorithms/tree/main/algorithms/cox_regression",
+  "vantage6_version": "4.14.0",
+  "partitioning": "horizontal",
+  "functions": [
+    {
+      "name": "central",
+      "display_name": "Cox proportional hazards regression",
+      "description": "Fit a Cox proportional hazards model (Newton-Raphson on the partial likelihood) across every participating node, combined to the pooled coefficients.",
+      "standalone": true,
+      "databases": [{ "name": "default", "description": "The dataset to fit on." }],
+      "arguments": [
+        {
+          "name": "time_col",
+          "display_name": "Time column",
+          "description": "Non-negative numeric time-to-event/censoring duration column.",
+          "type": "column",
+          "has_default_value": false,
+          "default_value": "",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "event_col",
+          "display_name": "Event column",
+          "description": "Binary (0/1) event column, or a column 'event_representation' derives to 0/1 (1 = event observed, 0 = censored).",
+          "type": "column",
+          "has_default_value": false,
+          "default_value": "",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "event_representation",
+          "display_name": "Event representation",
+          "description": "How to derive a 0/1 event indicator from 'event_col' when it isn't already binary: {'mode': 'presence'|'equals'|'isin', ...}. Omit it if 'event_col' is already 0/1.",
+          "type": "json",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "predictor_cols",
+          "display_name": "Predictor columns",
+          "description": "Numeric covariate columns.",
+          "type": "column_list",
+          "has_default_value": false,
+          "default_value": "",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "filters",
+          "display_name": "Filters",
+          "description": "Row filters applied before fitting: equality, isin, or a {gte,gt,lte,lt} range.",
+          "type": "json",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "organizations",
+          "display_name": "Organizations",
+          "description": "Organization names to include; omit for every organization.",
+          "type": "organization_list",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_organizations",
+          "display_name": "Minimum organizations",
+          "description": "Quorum: fewer qualifying organizations (at the start, or after a mid-iteration drop) is a clean QUORUM_NOT_MET error.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": "1",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_rows",
+          "display_name": "Minimum rows per node",
+          "description": "Per-node floor on usable rows; below it, that node's event-time table is never released. Defaults to the repo-wide privacy default (5).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_events",
+          "display_name": "Minimum events per node",
+          "description": "Per-node floor on usable events; below it, that node's event-time table is never released. Defaults to the repo-wide privacy default (10).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_events_per_parameter",
+          "display_name": "Minimum events per parameter",
+          "description": "Minimum usable events per fitted parameter, checked per node. Cox's partial-likelihood degrees of freedom are bounded by events, not rows. Leave unset for the recommended default (10).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "risk_set_min_change",
+          "display_name": "Risk-set minimum change",
+          "description": "If fewer than this many individuals left the pooled risk set since the last released Newton-Raphson snapshot, that snapshot is held (repeated). 1 (default) never holds anything.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": "1",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "max_held_event_fraction",
+          "display_name": "Maximum held event fraction",
+          "description": "Aborts the run if the fraction of events scored against a held risk-set snapshot exceeds this. Omit it for no limit.",
+          "type": "float",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "max_iterations",
+          "display_name": "Maximum iterations",
+          "description": "Maximum Newton-Raphson iterations.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": "10",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "tolerance",
+          "display_name": "Convergence tolerance",
+          "description": "Convergence tolerance on the largest coefficient change.",
+          "type": "float",
+          "has_default_value": true,
+          "default_value": "1e-6",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "on_node_failure",
+          "display_name": "On node failure",
+          "description": "What to do if a qualifying organization fails mid-iteration: 'abort' stops and reports; 'restart_without' drops it and restarts from scratch without it.",
+          "type": "string",
+          "has_default_value": true,
+          "default_value": "abort",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": ["abort", "restart_without"]
+        },
+        {
+          "name": "timeout_s",
+          "display_name": "Timeout (seconds)",
+          "description": "Seconds to wait for each node before it's marked TIMEOUT.",
+          "type": "float",
+          "has_default_value": true,
+          "default_value": "300",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        }
+      ]
+    }
+  ]
+}

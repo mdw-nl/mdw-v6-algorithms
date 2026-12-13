@@ -4,6 +4,7 @@ import pytest
 from v6core.survival import (
     SurvivalError,
     aggregate_risk_event_counts,
+    apply_cox_risk_set_guard,
     apply_risk_set_guard,
     build_time_grid,
     cap_to_resolution,
@@ -219,3 +220,73 @@ class TestApplyRiskSetGuard:
         n_risk = np.array([30, 29, 28, 27, 26])
         n_events = np.array([1, 1, 1, 1, 1])
         apply_risk_set_guard(n_risk, n_events, min_change=25, max_held_event_fraction=None)
+
+
+def _cox_fixture(at_risk_counts: list[int]) -> tuple:
+    n = len(at_risk_counts)
+    agg1 = np.arange(1, n + 1, dtype=float) * 10.0  # arbitrary, distinguishable values
+    agg2 = agg1.reshape(n, 1) * 2.0
+    agg3 = agg1.reshape(n, 1, 1) * 3.0
+    return np.asarray(at_risk_counts, dtype=float), agg1, agg2, agg3
+
+
+class TestApplyCoxRiskSetGuard:
+    def test_default_min_change_of_one_never_holds(self):
+        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 7, 4])
+        freq = np.array([1, 1, 1, 1])
+        out1, out2, out3, stats = apply_cox_risk_set_guard(
+            agg1, agg2, agg3, at_risk_counts, freq, min_change=1, max_held_event_fraction=None
+        )
+        assert stats["steps_held"] == 0
+        np.testing.assert_array_equal(out1, agg1)
+        np.testing.assert_array_equal(out2, agg2)
+        np.testing.assert_array_equal(out3, agg3)
+
+    def test_single_departure_is_held(self):
+        # 10 -> 9 at-risk is exactly one departure; min_change=2 must hold step 1 at
+        # step 0's snapshot. 10 -> 7 (3 departures since the last release) clears the
+        # threshold at step 2, which releases fresh again.
+        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 7, 4])
+        freq = np.array([1, 1, 1, 1])
+        out1, out2, out3, stats = apply_cox_risk_set_guard(
+            agg1, agg2, agg3, at_risk_counts, freq, min_change=2, max_held_event_fraction=None
+        )
+        assert stats["steps_held"] == 1
+        assert out1.tolist() == [agg1[0], agg1[0], agg1[2], agg1[3]]
+        np.testing.assert_array_equal(out2[1], out2[0])
+        np.testing.assert_array_equal(out3[1], out3[0])
+
+    def test_held_periods_accumulate_against_the_last_true_release(self):
+        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([10, 9, 8, 7])
+        freq = np.array([1, 1, 1, 1])
+        _, _, _, stats = apply_cox_risk_set_guard(
+            agg1, agg2, agg3, at_risk_counts, freq, min_change=2, max_held_event_fraction=None
+        )
+        # step1: 10->9, 1 departed since release@0 -> held
+        # step2: 10->8, 2 departed since release@0 -> released fresh
+        # step3: 8->7, 1 departed since release@2 -> held
+        assert stats["steps_held"] == 2
+
+    def test_zero_time_steps_is_a_no_op(self):
+        empty = np.zeros(0)
+        empty_vec = np.zeros((0, 1))
+        empty_mat = np.zeros((0, 1, 1))
+        _, _, _, stats = apply_cox_risk_set_guard(
+            empty, empty_vec, empty_mat, empty, empty, min_change=5, max_held_event_fraction=None
+        )
+        assert stats["steps_held"] == 0
+
+    def test_max_held_event_fraction_raises_when_guard_holds_too_much(self):
+        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([30, 29, 28, 27, 26])
+        freq = np.array([1, 1, 1, 1, 1])
+        with pytest.raises(SurvivalError, match="max_held_event_fraction"):
+            apply_cox_risk_set_guard(
+                agg1, agg2, agg3, at_risk_counts, freq, min_change=25, max_held_event_fraction=0.1
+            )
+
+    def test_max_held_event_fraction_none_never_raises(self):
+        at_risk_counts, agg1, agg2, agg3 = _cox_fixture([30, 29, 28, 27, 26])
+        freq = np.array([1, 1, 1, 1, 1])
+        apply_cox_risk_set_guard(
+            agg1, agg2, agg3, at_risk_counts, freq, min_change=25, max_held_event_fraction=None
+        )

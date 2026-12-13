@@ -8,6 +8,7 @@ from v6core.inference import (
     condition_number_warning,
     overall_f_test,
     overall_lr_test,
+    overall_wald_test,
     safe_inverse,
     safe_solve,
 )
@@ -133,3 +134,26 @@ def test_overall_lr_test_clamps_negative_statistic_to_zero():
     # statistic.
     result = overall_lr_test(deviance_null=10.0, deviance_fitted=10.0001, n_predictors=1)
     assert result["statistic"] == 0.0
+
+
+def test_overall_wald_test_no_predictors_returns_nulls():
+    result = overall_wald_test(beta=np.zeros(0), information=np.zeros((0, 0)), n_predictors=0)
+    assert result["statistic"] is None
+    assert result["p_value"] is None
+
+
+def test_overall_wald_test_computes_statistic_and_p_value():
+    beta = np.array([0.5, -0.3])
+    information = np.array([[4.0, 0.0], [0.0, 9.0]])
+    result = overall_wald_test(beta, information, n_predictors=2)
+    assert result["type"] == "Wald"
+    assert result["statistic"] == pytest.approx(float(beta @ information @ beta))
+    assert 0.0 <= result["p_value"] <= 1.0
+
+
+def test_overall_wald_test_zero_beta_gives_zero_statistic():
+    beta = np.zeros(2)
+    information = np.eye(2)
+    result = overall_wald_test(beta, information, n_predictors=2)
+    assert result["statistic"] == 0.0
+    assert result["p_value"] == pytest.approx(1.0)

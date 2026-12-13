@@ -1,16 +1,25 @@
-"""Federated mean/std covariate standardization, with intercept back-transform
+"""Federated mean/std covariate standardization, with coefficient back-transform
 (AGENTS.md §3.2).
 
-Needed when a fit's penalty or its optimizer requires covariates on a comparable scale
-(first consumer: `logistic_regression`'s ADMM path, where an L1 penalty must be
-scale-invariant and the per-node BFGS solve needs well-conditioned inputs) -- pure
-IRLS/Newton-Raphson fits (gaussian, Poisson, the unpenalized logistic path, Cox) stay
-unstandardized and rely on `v6core.inference.condition_number_warning` instead.
+Needed when a fit's penalty or its optimizer requires covariates on a comparable
+scale: `logistic_regression`'s ADMM path (an L1 penalty must be scale-invariant and
+the per-node BFGS solve needs well-conditioned inputs), and `cox_regression`
+(`exp(X @ beta)` risks overflow as beta grows during Newton-Raphson, and a badly
+conditioned Hessian otherwise results from covariates on very different raw scales)
+-- both ported from how their legacy algorithms already standardized. Pure
+IRLS fits with no such numerical pressure (gaussian, Poisson, the unpenalized
+logistic path) stay unstandardized and rely on
+`v6core.inference.condition_number_warning` instead.
 
 A covariate with ~zero variance keeps `scale=1` (unstandardized) rather than dividing
 by near-zero -- the same floor the legacy `coxph` used
 (`scale = sqrt(variance).where(s > 1e-8, 1.0)`), carried over here since this module
 generalizes that pattern rather than inventing a new one.
+
+`unstandardize_coefficients` assumes an intercept at index 0 (every `v6core.glm`
+consumer's convention). `cox_regression` has no intercept -- back-transforming its
+beta is the one-line `beta_std / std` with no intercept-adjustment term, so it
+doesn't go through this function; see `cox_regression/core.py`.
 """
 
 import numpy as np

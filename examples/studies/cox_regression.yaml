@@ -1,0 +1,19 @@
+# Runs against the dev network (AGENTS.md §9.5): `uv run v6run run
+# examples/studies/cox_regression.yaml`.
+#
+# `image` pins this to the locally pushed dev build (`make push-local
+# IMAGE=cox_regression`) rather than a released semver tag -- once this image has a
+# real release, drop `image` and bump `version` instead.
+profile: dev
+collaboration: mdw-dev
+initiating_org: alpha
+algorithm: cox_regression
+version: 0.1.0
+image: localhost:5151/cox_regression:dev
+params:
+  time_col: time_to_event
+  event_col: event
+  predictor_cols: [age]
+  min_organizations: 1
+  timeout_s: 120
+output: results/cox_regression

@@ -1,0 +1,235 @@
+import numpy as np
+import pandas as pd
+import pytest
+from lifelines import CoxPHFitter
+
+from cox_regression import core
+from v6core.envelope import AlgorithmError
+from v6core.iteration import IterationResult
+from v6core.survival import SurvivalError
+
+TIME_COL = "time_to_event"
+EVENT_COL = "event"
+MIN_ROWS = 0
+MIN_EVENTS = 0
+MIN_EVENTS_PER_PARAMETER = 0
+
+
+def _shard(df: pd.DataFrame, n: int) -> list[pd.DataFrame]:
+    size = -(-len(df) // n)  # ceil division, so n shards always covers every row
+    return [df.iloc[i : i + size] for i in range(0, len(df), size)]
+
+
+def _fit_federated(
+    shards: list[pd.DataFrame],
+    predictor_cols: list[str],
+    time_col: str = TIME_COL,
+    event_col: str = EVENT_COL,
+    max_iterations: int = 50,
+    tolerance: float = 1e-10,
+    risk_set_min_change: int = 1,
+    max_held_event_fraction: float | None = None,
+) -> dict:
+    """Drive both phases and the Newton-Raphson loop by hand over `core.py`'s pure
+    functions -- mirrors what `entrypoints.central()` does, without any vantage6
+    involvement (AGENTS.md §3.1)."""
+    n_params = len(predictor_cols)
+    times_results = [
+        core.local_event_times(
+            shard, time_col, event_col, None, None, MIN_ROWS, MIN_EVENTS, n_params, MIN_EVENTS_PER_PARAMETER
+        )
+        for shard in shards
+    ]
+    unique_time_events, freq = core.pool_event_times([r["times"] for r in times_results])
+
+    summed_z_results = [core.local_summed_z(shard, event_col, None, predictor_cols, None) for shard in shards]
+    mean, std, z_sum_std = core.pool_standardization(summed_z_results)
+
+    beta = np.zeros(n_params, dtype=float)
+    converged = False
+    iteration = 0
+    diagnostics: dict = {}
+    while iteration < max_iterations:
+        iteration += 1
+        round_results = [
+            core.local_iteration_round(
+                shard,
+                time_col,
+                predictor_cols,
+                None,
+                beta.tolist(),
+                unique_time_events,
+                mean.tolist(),
+                std.tolist(),
+            )
+            for shard in shards
+        ]
+        outcome = core.aggregate_round(
+            beta,
+            round_results,
+            predictor_cols,
+            unique_time_events,
+            freq,
+            z_sum_std,
+            risk_set_min_change,
+            max_held_event_fraction,
+        )
+        beta = outcome.state
+        diagnostics = outcome.diagnostics
+        if outcome.delta <= tolerance:
+            converged = True
+            break
+
+    total_n = sum(r["n"] for r in times_results)
+    total_n_events = sum(r["n_events"] for r in times_results)
+    iteration_result = IterationResult(
+        state=beta,
+        converged=converged,
+        iterations=iteration,
+        organizations=list(range(len(shards))),
+        dropped={},
+        diagnostics=diagnostics,
+    )
+    return core.build_result(
+        iteration_result, mean, std, z_sum_std, freq, predictor_cols, total_n, total_n_events
+    )
+
+
+def _pooled_lifelines(df: pd.DataFrame, predictor_cols: list[str]) -> CoxPHFitter:
+    cph = CoxPHFitter()
+    cph.fit(df[[TIME_COL, EVENT_COL, *predictor_cols]], duration_col=TIME_COL, event_col=EVENT_COL)
+    return cph
+
+
+class TestFederatedEqualsPooled:
+    """AGENTS.md §10.1: federated must equal pooled, validated against lifelines
+    (AGENTS.md §10's "lifelines for Cox/KM") on synthetic data -- no real patient
+    data, unlike the legacy test's HEAD-NECK-RADIOMICS-HN1.csv (forbidden here,
+    AGENTS.md §8)."""
+
+    def test_coefficients_and_se_match_lifelines(self, healthy_df):
+        predictor_cols = ["age"]
+        federated = _fit_federated(_shard(healthy_df, 4), predictor_cols)
+        pooled = _pooled_lifelines(healthy_df, predictor_cols)
+
+        by_term = {c["term"]: c for c in federated["coefficients"]}
+        for term in predictor_cols:
+            assert by_term[term]["estimate"] == pytest.approx(cph_param(pooled, term), abs=1e-4)
+            assert by_term[term]["std_error"] == pytest.approx(cph_se(pooled, term), abs=1e-4)
+
+        assert federated["fit"]["converged"] is True
+        assert federated["fit"]["n_events"] == int(healthy_df[EVENT_COL].sum())
+
+    def test_multi_covariate_coefficients_and_se_match_lifelines(self, healthy_df):
+        """Single-covariate matching above can't exercise the covariance
+        back-transform's off-diagonals (`fisher_std / outer(std, std)` collapses to
+        a scalar when there's only one covariate) or the multi-df Wald statistic --
+        both exact to the one-covariate case and untested by it. `age`/`num_visits`
+        are on different scales, so a transposed or elementwise-vs-matrix slip in
+        the back-transform would show up here."""
+        predictor_cols = ["age", "num_visits"]
+        federated = _fit_federated(_shard(healthy_df, 4), predictor_cols)
+        pooled = _pooled_lifelines(healthy_df, predictor_cols)
+
+        by_term = {c["term"]: c for c in federated["coefficients"]}
+        for term in predictor_cols:
+            assert by_term[term]["estimate"] == pytest.approx(cph_param(pooled, term), abs=1e-4)
+            assert by_term[term]["std_error"] == pytest.approx(cph_se(pooled, term), abs=1e-4)
+
+        assert federated["fit"]["overall_test"]["df"] == 2
+        assert federated["fit"]["converged"] is True
+
+    def test_exp_fields_are_populated(self, healthy_df):
+        federated = _fit_federated([healthy_df], ["age"])
+        for c in federated["coefficients"]:
+            assert c["exp_estimate"] == pytest.approx(np.exp(c["estimate"]))
+
+    def test_statistic_is_z_not_t(self, healthy_df):
+        federated = _fit_federated([healthy_df], ["age"])
+        c = federated["coefficients"][0]
+        assert c["statistic"] == pytest.approx(c["estimate"] / c["std_error"])
+
+    def test_overall_test_is_wald(self, healthy_df):
+        federated = _fit_federated([healthy_df], ["age"])
+        assert federated["fit"]["overall_test"]["type"] == "Wald"
+        assert federated["fit"]["overall_test"]["df"] == 1
+
+    def test_risk_set_guard_does_not_change_the_fit_when_change_is_always_above_floor(self, healthy_df):
+        baseline = _fit_federated([healthy_df], ["age"])
+        guarded = _fit_federated([healthy_df], ["age"], risk_set_min_change=1)
+        assert baseline["coefficients"] == guarded["coefficients"]
+
+
+def cph_param(cph: CoxPHFitter, term: str) -> float:
+    return float(cph.params_[term])
+
+
+def cph_se(cph: CoxPHFitter, term: str) -> float:
+    return float(cph.standard_errors_[term])
+
+
+class TestPrivacy:
+    def test_node_below_min_rows_withholds_times_but_reports_truthful_counts(self, healthy_df):
+        tiny = healthy_df.iloc[:2]
+        stats = core.local_event_times(tiny, TIME_COL, EVENT_COL, None, None, 5, 0, 1, 0)
+        assert stats["n"] == 2
+        assert stats["times"] is None
+
+    def test_node_below_min_events_withholds_times_but_reports_truthful_counts(self, few_events_df):
+        stats = core.local_event_times(few_events_df, TIME_COL, EVENT_COL, None, None, 0, 10, 1, 0)
+        assert stats["n_events"] == 2
+        assert stats["times"] is None
+
+    def test_node_below_events_per_parameter_withholds_times(self, healthy_df):
+        # 1 param * min_events_per_parameter=1000 is unreachable.
+        stats = core.local_event_times(healthy_df, TIME_COL, EVENT_COL, None, None, 0, 0, 1, 1000)
+        assert stats["times"] is None
+
+    def test_node_above_floors_releases_real_times(self, healthy_df):
+        stats = core.local_event_times(healthy_df, TIME_COL, EVENT_COL, None, None, 5, 5, 1, 5)
+        assert stats["times"] is not None
+        assert sum(stats["times"]["freq"]) == stats["n_events"]
+
+
+class TestFaultIsolation:
+    def test_missing_time_column_fails_the_whole_node(self, healthy_df):
+        with pytest.raises(AlgorithmError) as exc_info:
+            core.local_event_times(healthy_df, "does_not_exist", EVENT_COL, None, None, 0, 0, 1, 0)
+        assert exc_info.value.code == "MISSING_COLUMN"
+
+    def test_non_numeric_time_column_fails_the_whole_node(self, broken_df):
+        with pytest.raises(AlgorithmError) as exc_info:
+            core.local_event_times(broken_df, "sex", EVENT_COL, None, None, 0, 0, 1, 0)
+        assert exc_info.value.code == "NON_NUMERIC"
+
+    def test_missing_predictor_column_fails_the_whole_node_in_phase_2(self, healthy_df):
+        with pytest.raises(AlgorithmError) as exc_info:
+            core.local_summed_z(healthy_df, EVENT_COL, None, ["does_not_exist"], None)
+        assert exc_info.value.code == "MISSING_COLUMN"
+
+    def test_non_numeric_predictor_fails_the_whole_node_in_phase_3(self, healthy_df):
+        with pytest.raises(AlgorithmError) as exc_info:
+            core.local_iteration_round(healthy_df, TIME_COL, ["sex"], None, [0.0], [10.0], [0.0], [1.0])
+        assert exc_info.value.code == "NON_NUMERIC"
+
+    def test_empty_after_filter_raises_whole_node_error(self, healthy_df):
+        with pytest.raises(AlgorithmError) as exc_info:
+            core.local_event_times(
+                healthy_df, TIME_COL, EVENT_COL, None, {TIME_COL: {"gte": 1_000_000}}, 0, 0, 1, 0
+            )
+        assert exc_info.value.code == "EMPTY_AFTER_FILTER"
+
+
+class TestNumericalEdgeCases:
+    def test_collinear_predictors_give_a_condition_number_warning(self, collinear_df):
+        # Unlike the GLM family (which calls v6core.inference.check_rank before
+        # solving), the legacy coxph -- ported unchanged, AGENTS.md §14 -- has no
+        # rank check: a singular Hessian falls back to the pseudo-inverse silently,
+        # same as every other Newton-Raphson step. The poorly-conditioned result is
+        # instead surfaced as a warning, not a hard failure.
+        result = _fit_federated([collinear_df], ["age", "age_x2"])
+        assert any("poorly conditioned" in w for w in result["warnings"])
+
+    def test_max_held_event_fraction_exceeded_raises_survival_error(self, healthy_df):
+        with pytest.raises(SurvivalError):
+            _fit_federated([healthy_df], ["age"], risk_set_min_change=50, max_held_event_fraction=0.01)

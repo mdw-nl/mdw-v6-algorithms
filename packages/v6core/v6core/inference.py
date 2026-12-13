@@ -179,6 +179,21 @@ def overall_f_test(rss: float, tss: float, n_predictors: int, df_residual: int) 
     return {"type": "F", "statistic": statistic, "df": n_predictors, "p_value": p_value}
 
 
+def overall_wald_test(beta: np.ndarray, information: np.ndarray, n_predictors: int) -> dict:
+    """The §9.3 `fit.overall_test` block for a Cox fit: a Wald test of every
+    coefficient jointly against the null hypothesis beta=0, using the (raw-scale)
+    information matrix -- `cox_regression`'s overall test, ported unchanged from the
+    legacy `coxph` (`wald_statistic = beta @ information @ beta`, chi-squared with
+    `n_predictors` degrees of freedom). Unlike `overall_lr_test`/`overall_f_test`,
+    there's no null-model refit here -- the Cox partial likelihood has no
+    intercept-only model to compare against the way a GLM's deviance does."""
+    if n_predictors <= 0:
+        return {"type": "Wald", "statistic": None, "df": n_predictors, "p_value": None}
+    statistic = float(beta @ information @ beta)
+    p_value = float(chi2.sf(statistic, n_predictors))
+    return {"type": "Wald", "statistic": statistic, "df": n_predictors, "p_value": p_value}
+
+
 def overall_lr_test(deviance_null: float, deviance_fitted: float, n_predictors: int) -> dict:
     """The §9.3 `fit.overall_test` block for a GLM fitted by deviance (Poisson now;
     binomial/logistic later): a likelihood-ratio test of the fitted model against the

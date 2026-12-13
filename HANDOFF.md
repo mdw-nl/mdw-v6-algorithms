@@ -143,20 +143,87 @@ this round so you don't have to re-discover them.
       genuinely correct, not trivially correct. If you add a similar
       equals-pooled-style check for `cox_regression`, shard it from the start.
   - 286 tests total, repo-wide (up from 249 after increment 1).
-- `packages/v6core/` now has fourteen modules: `envelope`, `provenance`, `coerce`,
+- **`cox_regression` is ported, the last item on AGENTS.md §14's legacy-porting
+  list — the full list is now closed out.** Unlike every other port this repo has
+  done, §14 is explicit here that the method itself must stay unchanged
+  (standardization, risk-set guard, inference, AIC, the overall test); only the
+  plumbing moves to `v6core`. Validated against `lifelines.CoxPHFitter` on
+  synthetic (`datavalgen`) data — not the legacy test's real
+  `HEAD-NECK-RADIOMICS-HN1.csv` (AGENTS.md §8 forbids real patient data in this
+  repo, even for a regression test) — matching coefficients and standard errors to
+  `abs=1e-4` on both a one-covariate and a two-covariate fit. Live against both
+  dev-network scenarios (`make smoke IMAGE=cox_regression`): `healthy` (alpha/beta/
+  gamma included, `delta` times out) and `faulty` (`alpha` fails `NON_NUMERIC` at
+  phase 2 from its broken `age` column, `beta` excluded via `BELOW_MIN_EVENTS`,
+  `gamma` included, `delta` times out).
+  - Three phases (no binning, unlike `kaplan_meier`): phase 1 learns each
+    qualifying node's unique event times/frequencies (withheld below `min_rows`/
+    `min_events`/`min_events_per_parameter` — a fix vs. the legacy, which counted
+    non-null outcome rows, not actual events); phase 2 collects event-case
+    covariate sums for pooled standardization; phase 3 drives Newton-Raphson
+    through `v6core.iteration.run_iteration` (one shared global `beta`, like IRLS,
+    not ADMM's per-organization consensus state).
+  - **New in `v6core`:** `v6core.inference.overall_wald_test` (Cox's overall test
+    is Wald, `beta @ information @ beta ~ chi2`, not Poisson/logistic's LR test —
+    there's no null-model deviance to compare against) and
+    `v6core.survival.apply_cox_risk_set_guard` (hold-and-repeat over exact unique
+    event-time aggregates — scalar/vector/matrix triples, no fold-forward needed,
+    unlike `kaplan_meier`'s binned-grid guard). Both are small, Cox-specific
+    additions to already-existing modules, not new modules.
+  - **The risk-set guard stays central-only — a continuation of `kaplan_meier`'s
+    decision, not a fresh one.** Same reasoning: every node reports its
+    `agg1`/`agg2`/`agg3` at the same globally-shared unique event times from phase
+    1, so sums stay exact; a per-node guard would break that shared-index
+    invariant.
+  - **No rank check before solving, deliberately — this is a real difference from
+    the GLM family, not an oversight.** The legacy Cox algorithm has no
+    rank-deficiency check (confirmed by reading it directly and by testing a
+    collinear fixture against it): a singular Hessian falls back to
+    `inference.safe_inverse`'s pseudo-inverse and the fit proceeds with a
+    condition-number warning, not `RANK_DEFICIENT`. If you're tempted to add the
+    GLM-style rank check here for consistency, don't — it would be a behavior
+    change the legacy never had, and §14 asks for the method unchanged.
+  - **A mid-iteration `restart_without` drop needs a full two-pass redo here, not
+    poisson/logistic's single-recompute fix.** `freq`/`mean`/`std`/`z_sum_std` are
+    pooled-across-organizations quantities baked into *every* Newton-Raphson
+    round's kwargs, not just the final diagnostics step the way poisson/logistic's
+    fixed sums are — and `run_iteration`'s plain `kwargs_fn(state)` signature has
+    no visibility into the current organization set mid-loop (unlike ADMM's
+    `kwargs_fn(state, per_org_state)`). So `central()` repools phase 1/2's
+    already-fetched results over the survivors and calls `run_iteration` a second
+    time from scratch, rather than patching the final diagnostics. Only the first
+    drop in a run gets this treatment — a second cascading drop on the redo pass
+    isn't specially handled, the same non-looping scope poisson/logistic's fix
+    has.
+  - **Caught by the advisor, not by first-pass testing: the committed correctness
+    tests originally used only one covariate.** That's enough to validate the
+    Newton-Raphson loop and the scalar standardize/back-transform, but leaves two
+    things exercised only in the single-covariate degenerate case: the covariance
+    back-transform's off-diagonals (`fisher_std / outer(std, std)` collapses to a
+    scalar with one covariate) and the multi-df Wald statistic. Added a second
+    `lifelines`-comparison test with two differently-scaled covariates
+    (`age`/`num_visits`) and tightened the tolerance from `abs=1e-2` to `abs=1e-4`
+    (loose enough to survive the Breslow-vs-Efron tie-handling difference from
+    `lifelines`, which shows up as a small log-likelihood gap, not a coefficient
+    bug). If you add a multi-covariate algorithm, write the multi-covariate
+    equals-pooled check from the start — a one-covariate check can pass while the
+    matrix-shaped math underneath is still wrong.
+- `packages/v6core/` still has fourteen modules: `envelope`, `provenance`, `coerce`,
   `spec`, `participation`, `params`, `privacy`, `serialization`, `glm`, `inference`,
-  `iteration`, `standardize`, and **`survival`** (new this session). Still not
-  written: `evaluation`, `split` — those wait for a federated-evaluation consumer
-  and `cox_regression`'s train/validation split needs, respectively, same "prove it
-  against a real consumer" rule that's held for every module so far.
-- 331 tests total, repo-wide (up from 286 after `logistic_regression`'s ADMM
-  increment: +22 `packages/v6core/tests/test_survival.py`, +23
-  `algorithms/kaplan_meier/tests/`).
+  `iteration`, `standardize`, and `survival`. `cox_regression` only extended
+  `inference`/`survival`, no new module. Still not written: `evaluation`, `split` —
+  those wait for a federated-evaluation consumer and a train/validation split
+  consumer respectively, same "prove it against a real consumer" rule that's held
+  for every module so far.
+- 371 tests total, repo-wide (up from 331 after `kaplan_meier`: +40 this session,
+  split across `packages/v6core/tests/test_inference.py`/`test_survival.py`
+  (the new `overall_wald_test`/`apply_cox_risk_set_guard` coverage) and
+  `algorithms/cox_regression/tests/`).
 - `dev-network/` and `runner/` (`v6run`) are unchanged from earlier sessions (still
   working, still checked against `ideal4omop-poc/real-network`'s real-deployment
   requirements — see that section below, still accurate).
 - **The dev network is currently stopped** (`make net-down` was run at the end of this
-  session, after `make smoke IMAGE=kaplan_meier` passed against both `healthy` and
+  session, after `make smoke IMAGE=cox_regression` passed against both `healthy` and
   `faulty`). Bring it up with `make net-up` (defaults to `healthy`; `SCENARIO=faulty
   make net-up` for the fault-injection one) — or `make net-reset` if `net-up` fails
   with `UNIQUE constraint failed: organization.name` (see **Other known traps** below,
@@ -165,57 +232,75 @@ this round so you don't have to re-discover them.
 - `ruff format --check` / `ruff check` / `ty check` are all clean repo-wide. Keep them
   that way — `make lint` before every commit.
 
-## Suggested next step: `cox_regression`
+## Suggested next step
 
-AGENTS.md §3.4 and §14 specify what goes where and what to carry over from the legacy
-code — don't re-derive that. The order from previous handoffs still holds:
+**AGENTS.md §14's legacy-porting list is now fully closed out** — all five items are
+done:
 
 1. ~~`v6core.glm` + `linear_regression`~~ **Done.**
 2. ~~`v6core.iteration` + `poisson_regression`~~ **Done.**
 3. ~~`logistic_regression`, increment 1 (IRLS) and increment 2 (ADMM)~~ **Done, both
-   increments.** See "Where things stand" above for what each one added. The legacy
-   `admm_logistic_regression` is now fully absorbed; its sibling `logistic_regression`
-   (FedAvg) stays retired, don't port it.
-4. ~~`v6core.survival` + `kaplan_meier`~~ **Done.** See "Where things stand" above,
-   especially the risk-set-guard design decision (central-only, deliberately) before
-   you touch Cox's own risk-set jump guard — read it as a design discussion, not a
-   precedent to blindly copy; Cox's exact-event-times shape may or may not hit the
-   same per-node-aggregation tension.
-5. **`cox_regression`** last — ported from legacy `coxph` as-is per §8.1's exception,
-   needs a regression test against the legacy `coxph` output (only possible once it
-   exists to compare against). `coxph`'s `test_standardization.py` invariance-test
-   pattern now has two precedents to mirror: `logistic_regression`'s IRLS path
-   (rescaling a covariate must leave raw-scale coefficients invariant, not just a
-   post-hoc check — `v6core.standardize` already exists for this) — don't confuse it
-   with an ADMM/L1-style equals-pooled check if Cox ever grows a penalized variant;
-   those are different properties (see the KKT-sharding gotcha below for why pooled
-   checks need more than one organization to mean anything).
+   increments.** The legacy `admm_logistic_regression` is now fully absorbed; its
+   sibling `logistic_regression` (FedAvg) stays retired, not ported.
+4. ~~`v6core.survival` + `kaplan_meier`~~ **Done.**
+5. ~~`cox_regression`~~ **Done.** See "Where things stand" above for the two-pass
+   redo-on-drop design, the deliberate no-rank-check difference from the GLM family,
+   and the `lifelines`-validated regression test (synthetic data, not the legacy
+   test's real CSV — AGENTS.md §8 forbids that here).
 
-Use subagents for genuinely independent pieces (survival math vs. datavalgen schema
-work vs. docs can run in parallel once the params/output shape is locked). Don't
-delegate the *design* decisions (which checks move from legacy central-only to
-per-node, what the params model looks like, what a new driver function's interface
-looks like) — do those yourself per AGENTS.md §13's checklist, then delegate
-implementation. Both `logistic_regression` increments turned out tightly coupled
-end-to-end (driver → GLM math → algorithm package, each depending on the previous
-one's exact interface) and were faster to do directly than to coordinate subagents
-across; expect the same for `kaplan_meier`/`cox_regression`'s core survival math, but
-the surrounding plumbing (params model, docs, example studies) parallelizes fine once
-that interface is locked.
+There's no next algorithm named in AGENTS.md beyond this list. Before picking a new
+direction, re-read AGENTS.md in full for anything that assumed the porting list was
+still open, and consider these, roughly in order of how directly they follow from
+what's already built:
+
+- **Resolve the grimoire test-style conflict** (flagged, not resolved, for two
+  sessions running now — see "New gotchas" below). It's cheap and has been deferred
+  twice already; every new test file written since makes the eventual cleanup
+  larger.
+- **`evaluation`/`split` `v6core` modules** — deferred until a real consumer exists.
+  If the next piece of work is a federated-evaluation or train/validation-split
+  feature for any existing algorithm, that's the real consumer; don't write either
+  module speculatively ahead of one.
+- **`make store-json`** and **Docker-in-CI for `make smoke`** — both tracked as open
+  in "Still unimplemented / open" below, now backed by five algorithms' worth of
+  `algorithm.json`/smoke-test precedent to generalize from instead of guessing at
+  the pattern from one or two.
+- Anything the user raises directly — this list isn't itself a backlog, just what's
+  visible from the repo's current state.
 
 ## New gotchas (found this session, on top of the ones below)
 
 - **Flagging, not resolving: grimoire's `testing.md` says "write tests as plain
-  functions, not inside classes," but every existing test file in this repo (11 of
-  21 before this session) groups related tests in `Test*` classes.** AGENTS.md §0
-  says grimoire wins on conflicts and to flag them so this file can be fixed --
-  this one hasn't been resolved either way yet. `kaplan_meier`'s and
-  `v6core/tests/test_survival.py`'s new tests matched the repo's existing
-  mixed convention this session (plain functions for standalone cases, a class
-  only to group a cohesive sub-topic, mirroring `test_glm.py`/`test_coerce.py`)
-  rather than picking a side unilaterally. Resolve this with the user before the
-  next algorithm's tests, one way or the other, instead of letting it drift
-  further.
+  functions, not inside classes," but every existing test file in this repo
+  groups related tests in `Test*` classes.** AGENTS.md §0 says grimoire wins on
+  conflicts and to flag them so this file can be fixed -- this one still hasn't
+  been resolved either way, across two sessions now (`kaplan_meier`'s *and*
+  `cox_regression`'s new tests both matched the repo's existing mixed convention
+  rather than picking a side unilaterally). Resolve this with the user before the
+  next test file is written, instead of letting it drift a third time.
+- **A federated-equals-pooled check needs more than one covariate to mean
+  anything, the same way `logistic_regression`'s ADMM KKT check needed more than
+  one organization.** `cox_regression`'s first committed version of
+  `test_coefficients_and_se_match_lifelines` used a single covariate (`age`) --
+  enough to validate the Newton-Raphson loop and the scalar
+  standardize/back-transform, but the covariance back-transform
+  (`fisher_std / outer(std, std)`) collapses to a 1x1 scalar in that case, and the
+  Wald statistic's `df` is always 1. Caught by the advisor, not by first-pass
+  testing: a second covariate (`num_visits`, a different scale from `age`) was
+  added, which is the minimum needed to exercise the matrix-shaped math at all.
+  If a check's whole point is validating a matrix/multi-organization/multi-group
+  operation, write the smallest input that actually has more than one of
+  whatever's being varied -- a degenerate-case input can pass while the general
+  case underneath is still wrong.
+- **A centering choice can make an intermediate quantity identically zero by
+  construction, and that's not automatically a bug worth chasing.** `cox_regression`'s
+  `z_sum_std = (z_sum - count * mean) / std` is exactly 0 every time, because `mean`
+  is defined as `z_sum / count` on the same data being centered -- verified
+  algebraically, then confirmed empirically (coefficients/SEs still match
+  `lifelines` to ~1e-4). The compensating term lives entirely inside the
+  likelihood's `agg1`/`agg2`/`agg3` sums over standardized `X`, not in
+  `z_sum_std` itself. Ported unchanged from the legacy per §14, not something to
+  "simplify away" because it looks suspiciously always-zero.
 - **A privacy threshold's `resolve_threshold(name, requested)` is already generic
   by field name** (`v6core/privacy.py`'s `PrivacyThresholds` dataclass + `getattr`)
   **-- adding a new one (`time_resolution`, this session) needs zero changes to
@@ -390,13 +475,10 @@ anything other than the dev network, check these:
 ## Useful reference material (not part of this repo)
 
 - `/home/dev/source/public/work/v6-infrastructure-sh/algorithms` — the legacy
-  algorithms being ported (§14's subject); `admm_logistic_regression/` was the
-  reference for `logistic_regression`'s ADMM increment (now done) -- its sibling
-  `logistic_regression/` (FedAvg) is retired, don't port. `coxph/` is next.
-- `/home/dev/source/public/work/v6-infrastructure-sh/algorithms/coxph/
-  test_standardization.py` — the invariance-test pattern already mirrored for
-  `logistic_regression`'s IRLS path (`v6core.standardize` exists now); check it again
-  for `cox_regression` itself, since Cox has no intercept to back-transform around.
+  algorithms AGENTS.md §14 tracked for porting; all of them (including `coxph/`,
+  ported as `cox_regression`) are now done. Its sibling `logistic_regression/`
+  (FedAvg) stayed retired, not ported. Kept here as reference for the porting
+  rationale, not as a to-do list anymore.
 - `/home/dev/source/public/work/v6-glm` — MDW's existing GLM prior art (a different
   architecture: `statsmodels`/`formulaic`-based, one `glm()` entrypoint behind a
   `family` string param, not the one-image-per-analysis model this repo uses) — useful

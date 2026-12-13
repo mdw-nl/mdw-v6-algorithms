@@ -4,6 +4,7 @@ from v6core.participation import (
     ParticipationError,
     apply_min_floor,
     check_quorum,
+    min_events_per_parameter_floor,
     min_rows_per_parameter_floor,
     select_organizations,
 )
@@ -51,3 +52,7 @@ def test_check_quorum_raises_when_not_met():
 
 def test_min_rows_per_parameter_floor_multiplies():
     assert min_rows_per_parameter_floor(n_params=3, min_rows_per_parameter=10) == 30
+
+
+def test_min_events_per_parameter_floor_multiplies():
+    assert min_events_per_parameter_floor(n_params=3, min_events_per_parameter=10) == 30

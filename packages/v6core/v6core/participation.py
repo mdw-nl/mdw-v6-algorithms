@@ -103,3 +103,14 @@ def min_rows_per_parameter_floor(n_params: int, min_rows_per_parameter: int) -> 
     unconditional guard against a pooled fit with too few residual degrees of freedom
     lives in `v6core.glm.fit_gaussian` instead, and doesn't scale with this value."""
     return n_params * min_rows_per_parameter
+
+
+def min_events_per_parameter_floor(n_params: int, min_events_per_parameter: int) -> int:
+    """The minimum usable *events* needed for `n_params` fitted parameters -- the
+    classic events-per-variable (EPV) rule for a binary outcome (AGENTS.md §9.1's
+    `min_events_per_parameter`). `logistic_regression`'s binding per-node floor: a node
+    can clear `min_rows` comfortably while still having far too few positive outcomes to
+    fit `n_params` parameters reliably, so this is checked *in addition to*
+    `min_rows`/`min_events`, not instead of them. Same per-organization-not-pooled-total
+    semantics as `min_rows_per_parameter_floor` -- see that docstring."""
+    return n_params * min_events_per_parameter

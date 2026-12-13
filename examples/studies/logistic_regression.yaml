@@ -1,0 +1,18 @@
+# Runs against the dev network (AGENTS.md §9.5): `uv run v6run run
+# examples/studies/logistic_regression.yaml`.
+#
+# `image` pins this to the locally pushed dev build (`make push-local
+# IMAGE=logistic_regression`) rather than a released semver tag -- once this image has
+# a real release, drop `image` and bump `version` instead.
+profile: dev
+collaboration: mdw-dev
+initiating_org: alpha
+algorithm: logistic_regression
+version: 0.1.0
+image: localhost:5151/logistic_regression:dev
+params:
+  predictor_cols: [age]
+  outcome_col: event
+  min_organizations: 1
+  timeout_s: 120
+output: results/logistic_regression

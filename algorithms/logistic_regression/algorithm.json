@@ -1,0 +1,176 @@
+{
+  "name": "logistic_regression",
+  "description": "Federated logistic regression (IRLS) over arbitrary numeric columns, binomial family with a logit link",
+  "documentation_url": "https://github.com/mdw-nl/mdw-v6-algorithms/blob/main/algorithms/logistic_regression/README.md",
+  "image": "ghcr.io/mdw-nl/mdw-v6-algorithms/logistic_regression",
+  "code_url": "https://github.com/mdw-nl/mdw-v6-algorithms/tree/main/algorithms/logistic_regression",
+  "vantage6_version": "4.14.0",
+  "partitioning": "horizontal",
+  "functions": [
+    {
+      "name": "central",
+      "display_name": "Logistic regression",
+      "description": "Fit a logistic regression (IRLS) across every participating node, combined to the pooled coefficients.",
+      "standalone": true,
+      "databases": [{ "name": "default", "description": "The dataset to fit on." }],
+      "arguments": [
+        {
+          "name": "predictor_cols",
+          "display_name": "Predictor columns",
+          "description": "Numeric covariate columns.",
+          "type": "column_list",
+          "has_default_value": false,
+          "default_value": "",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "outcome_col",
+          "display_name": "Outcome column",
+          "description": "Binary (0/1) outcome column, or a column 'outcome_representation' derives to 0/1. Must not also appear in 'predictor_cols'.",
+          "type": "column",
+          "has_default_value": false,
+          "default_value": "",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "outcome_representation",
+          "display_name": "Outcome representation",
+          "description": "How to derive a 0/1 outcome from 'outcome_col' when it isn't already binary: {'mode': 'presence'}, {'mode': 'equals', 'positive_value': ...}, or {'mode': 'isin', 'positive_values': [...]}. Any mode accepts 'invert': true. Omit it if 'outcome_col' is already 0/1.",
+          "type": "json",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "filters",
+          "display_name": "Filters",
+          "description": "Row filters applied before fitting: equality, isin, or a {gte,gt,lte,lt} range.",
+          "type": "json",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "organizations",
+          "display_name": "Organizations",
+          "description": "Organization names to include; omit for every organization.",
+          "type": "organization_list",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_organizations",
+          "display_name": "Minimum organizations",
+          "description": "Quorum: fewer qualifying organizations (at the start, or after a mid-iteration drop) is a clean QUORUM_NOT_MET error.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": "1",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_rows",
+          "display_name": "Minimum rows per node",
+          "description": "Per-node floor on usable rows; below it, that node's sums are never released. Defaults to the repo-wide privacy default (5).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_events",
+          "display_name": "Minimum events per node",
+          "description": "Per-node floor on usable events (outcome_col == 1); below it, that node's sums are never released. Defaults to the repo-wide privacy default (10).",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "min_events_per_parameter",
+          "display_name": "Minimum events per parameter",
+          "description": "Minimum usable events per fitted parameter (including the intercept), enforced per node -- the events-per-variable (EPV) rule for a binary outcome. Leave unset for the recommended default (10); lower it (down to 1) only for a federation with several small sites.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": null,
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "max_iterations",
+          "display_name": "Maximum iterations",
+          "description": "Maximum IRLS iterations.",
+          "type": "integer",
+          "has_default_value": true,
+          "default_value": "25",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "tolerance",
+          "display_name": "Convergence tolerance",
+          "description": "IRLS convergence tolerance on the largest coefficient change.",
+          "type": "float",
+          "has_default_value": true,
+          "default_value": "1e-8",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        },
+        {
+          "name": "on_node_failure",
+          "display_name": "On node failure",
+          "description": "What to do if a qualifying organization fails mid-iteration: 'abort' stops and reports; 'restart_without' drops it and restarts from scratch without it.",
+          "type": "string",
+          "has_default_value": true,
+          "default_value": "abort",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": ["abort", "restart_without"]
+        },
+        {
+          "name": "timeout_s",
+          "display_name": "Timeout (seconds)",
+          "description": "Seconds to wait for each node before it's marked TIMEOUT.",
+          "type": "float",
+          "has_default_value": true,
+          "default_value": "300",
+          "is_frontend_only": false,
+          "conditional_operator": null,
+          "conditional_value": null,
+          "allowed_values": []
+        }
+      ]
+    }
+  ]
+}

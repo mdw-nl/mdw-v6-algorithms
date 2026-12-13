@@ -111,6 +111,16 @@ def coefficient_table(
     ci_lower = beta - crit * se
     ci_upper = beta + crit * se
 
+    # A poorly conditioned fit (e.g. (quasi-)separation) can inflate `se` enough that
+    # `exp(ci_upper)` overflows float64 -- `np.inf`, not a crash, and
+    # `v6core.serialization.to_jsonsafe` already turns that into `null` downstream, but
+    # silence the resulting (expected, harmless) numpy warning rather than let it leak
+    # into node logs.
+    with np.errstate(over="ignore"):
+        exp_beta = np.exp(beta)
+        exp_ci_lower = np.exp(ci_lower)
+        exp_ci_upper = np.exp(ci_upper)
+
     rows = []
     for i, term in enumerate(term_names):
         rows.append(
@@ -122,9 +132,9 @@ def coefficient_table(
                 "p_value": float(p_values[i]),
                 "ci_lower": float(ci_lower[i]),
                 "ci_upper": float(ci_upper[i]),
-                "exp_estimate": float(np.exp(beta[i])) if exp_fields else None,
-                "exp_ci_lower": float(np.exp(ci_lower[i])) if exp_fields else None,
-                "exp_ci_upper": float(np.exp(ci_upper[i])) if exp_fields else None,
+                "exp_estimate": float(exp_beta[i]) if exp_fields else None,
+                "exp_ci_lower": float(exp_ci_lower[i]) if exp_fields else None,
+                "exp_ci_upper": float(exp_ci_upper[i]) if exp_fields else None,
             }
         )
     return rows

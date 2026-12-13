@@ -10,9 +10,14 @@ and working response depend on the *current* beta -- which is what
 `v6core.iteration.run_iteration` drives. The per-round math here (`local_poisson_sums`/
 `sum_poisson_sums`/`fit_poisson_round`) mirrors the legacy
 `v6-infrastructure-sh/algorithms/poisson_regression/poisson_regression.py`, generalized
-onto the shared `v6core.inference` rank/solve helpers. The binomial family (and the
-ADMM path `logistic_regression` needs for `l1_penalty > 0`) is added once that image
-exists to prove it against.
+onto the shared `v6core.inference` rank/solve helpers.
+
+Binomial (logit link, `Var(y) = mu*(1-mu)`) is `logistic_regression`'s `l1_penalty == 0`
+path (IRLS, reusing `v6core.iteration.run_iteration` exactly like Poisson). Every
+observation is binary (0/1), so the saturated model's log-likelihood contribution is
+always exactly 0 -- `deviance = -2 * loglik` with no `y*log(y/mu)` term to guard against
+`log(0)`, unlike Poisson's null-model deviance. The ADMM path (`l1_penalty > 0`) is added
+once `logistic_regression` needs it.
 """
 
 import math
@@ -25,6 +30,13 @@ from v6core.inference import InferenceError, check_rank, safe_inverse, safe_solv
 # exp(eta) overflows for |eta| beyond roughly this -- clipped before exponentiating,
 # same guard the legacy Poisson/Cox code used (AGENTS.md §14).
 POISSON_ETA_CLIP = 30.0
+
+# Same overflow guard for the logit link's sigmoid. `MU_EPS` additionally keeps `mu`
+# strictly inside (0, 1): both the IRLS weight `mu*(1-mu)` (a zero weight would make
+# that row's contribution to X'WX/X'Wz undefined) and the deviance's `log(mu)`/
+# `log(1-mu)` terms need it, not just the exponentiation.
+BINOMIAL_ETA_CLIP = 30.0
+MU_EPS = 1e-10
 
 
 def build_design_matrix(predictor_values: np.ndarray) -> np.ndarray:
@@ -273,4 +285,138 @@ def poisson_covariance(xtwx_final: np.ndarray) -> np.ndarray:
     """The coefficient covariance matrix after convergence: `(X'WX)^-1`, with no
     dispersion scaling (Poisson's dispersion is fixed at 1, unlike gaussian's
     data-estimated `sigma^2`)."""
+    return safe_inverse(xtwx_final)
+
+
+def local_binomial_fixed_sums(y: np.ndarray) -> dict:
+    """Phase-1, beta-independent sums for the closed-form binomial null-model deviance.
+
+    Unlike Poisson's fixed sums, this is just `n` and `sum(y)`: the intercept-only MLE
+    is `mu0 = mean(y)`, and because every `y` is 0/1, the null deviance only needs the
+    event count, not `y*log(y)`-style terms.
+    """
+    return {"n": len(y), "y_sum": float(y.sum())}
+
+
+def sum_binomial_fixed_sums(local_results: list[dict]) -> dict:
+    """Sum qualifying nodes' phase-1 fixed sums into the pooled totals."""
+    return {key: sum(r[key] for r in local_results) for key in ("n", "y_sum")}
+
+
+def binomial_null_model(fixed_sums: dict) -> tuple[float, float, float]:
+    """The intercept-only binomial MLE is exactly `mean(y)`, so the null-model deviance
+    and the starting logit (IRLS's round-0 beta) are both available in closed form -- no
+    iteration needed for the null model.
+
+    Returns `(initial_logit, deviance_null, saturated_loglik)`. `saturated_loglik` is
+    always `0.0` (every observation is binary, so the saturated model fits it exactly
+    with no likelihood cost) -- kept as a return value only so callers built against
+    Poisson's `(initial_state, deviance_null, saturated_loglik)` shape don't need a
+    special case.
+    """
+    n = fixed_sums["n"]
+    y_sum = fixed_sums["y_sum"]
+    mu0 = np.clip(y_sum / n if n > 0 else 0.5, MU_EPS, 1.0 - MU_EPS)
+    deviance_null = -2.0 * (y_sum * math.log(mu0) + (n - y_sum) * math.log(1.0 - mu0))
+    initial_logit = math.log(mu0 / (1.0 - mu0))
+    return initial_logit, deviance_null, 0.0
+
+
+def local_binomial_sums(X: np.ndarray, y: np.ndarray, beta: np.ndarray | list[float]) -> dict:
+    """One node's one-round IRLS weighted sums for a binomial GLM (logit link), given
+    the current global `beta`.
+
+    `beta` is accepted as a plain list as well as an array, same reason as
+    `local_poisson_sums`: it crosses the wire as JSON.
+
+    `n_clipped` counts rows whose raw (pre-clip) linear predictor already exceeded
+    `BINOMIAL_ETA_CLIP` -- a node-local, non-traceable *count*, safe to release like any
+    other sum. `central()` turns a nonzero total into a (quasi-)separation warning: once
+    `eta` saturates the clip bound, further IRLS rounds stop changing that row's
+    contribution, so the fit still converges to a *stable* `beta`, just not to the
+    unbounded MLE separation implies.
+    """
+    n = len(y)
+    n_params = X.shape[1]
+    if n == 0:
+        return {
+            "n": 0,
+            "xtwx": np.zeros((n_params, n_params)).tolist(),
+            "xtwz": [0.0] * n_params,
+            "deviance": 0.0,
+            "pearson_ssq": 0.0,
+            "n_clipped": 0,
+        }
+
+    beta_arr = np.asarray(beta, dtype=float)
+    raw_eta = X @ beta_arr
+    eta = np.clip(raw_eta, -BINOMIAL_ETA_CLIP, BINOMIAL_ETA_CLIP)
+    mu = 1.0 / (1.0 + np.exp(-eta))
+    mu_safe = np.clip(mu, MU_EPS, 1.0 - MU_EPS)
+
+    weight = mu_safe * (1.0 - mu_safe)
+    working_response = eta + (y - mu_safe) / weight
+
+    xtwx = (X * weight[:, None]).T @ X
+    xtwz = (X * weight[:, None]).T @ working_response
+
+    # Every y is 0/1, so the saturated model's per-row loglik is exactly 0 --
+    # deviance_i = -2*loglik_i with no y*log(y/mu) term to guard against log(0).
+    deviance = float(-2.0 * np.sum(y * np.log(mu_safe) + (1.0 - y) * np.log(1.0 - mu_safe)))
+    pearson_ssq = float(np.sum((y - mu_safe) ** 2 / weight))
+    n_clipped = int(np.sum(np.abs(raw_eta) > BINOMIAL_ETA_CLIP))
+
+    return {
+        "n": n,
+        "xtwx": xtwx.tolist(),
+        "xtwz": xtwz.tolist(),
+        "deviance": deviance,
+        "pearson_ssq": pearson_ssq,
+        "n_clipped": n_clipped,
+    }
+
+
+def sum_binomial_sums(
+    local_results: list[dict], n_params: int
+) -> tuple[np.ndarray, np.ndarray, float, float, int, int]:
+    """Sum one IRLS round's per-node weighted sums into the pooled
+    `(XtWX, XtWz, deviance, pearson_ssq, n, n_clipped)`."""
+    xtwx_sum = np.zeros((n_params, n_params), dtype=float)
+    xtwz_sum = np.zeros(n_params, dtype=float)
+    deviance_sum = 0.0
+    pearson_ssq_sum = 0.0
+    n_total = 0
+    n_clipped_total = 0
+    for r in local_results:
+        xtwx_sum += np.array(r["xtwx"], dtype=float)
+        xtwz_sum += np.array(r["xtwz"], dtype=float)
+        deviance_sum += float(r["deviance"])
+        pearson_ssq_sum += float(r["pearson_ssq"])
+        n_total += int(r["n"])
+        n_clipped_total += int(r["n_clipped"])
+    return xtwx_sum, xtwz_sum, deviance_sum, pearson_ssq_sum, n_total, n_clipped_total
+
+
+def fit_binomial_round(
+    xtwx_sum: np.ndarray, xtwz_sum: np.ndarray, beta_old: np.ndarray
+) -> tuple[np.ndarray, float]:
+    """One IRLS round's pooled solve: `beta_new = (X'WX)^-1 X'Wz`.
+
+    Identical math to `fit_poisson_round` -- the weighted-least-squares normal-equations
+    solve doesn't depend on which family produced `xtwx`/`xtwz`, only the per-row
+    weights/working-response that built them do. Kept as its own function (rather than
+    having Poisson call a shared helper) to match this module's existing one-function-
+    per-family convention.
+    """
+    n_params = len(beta_old)
+    check_rank(xtwx_sum, n_params)
+    beta_new = safe_solve(xtwx_sum, xtwz_sum)
+    delta = float(np.max(np.abs(beta_new - beta_old)))
+    return beta_new, delta
+
+
+def binomial_covariance(xtwx_final: np.ndarray) -> np.ndarray:
+    """The coefficient covariance matrix after convergence: `(X'WX)^-1`, with no
+    dispersion scaling (binomial's dispersion is fixed at 1, same reasoning as
+    Poisson)."""
     return safe_inverse(xtwx_final)

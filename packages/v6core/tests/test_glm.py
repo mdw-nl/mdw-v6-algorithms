@@ -2,14 +2,21 @@ import numpy as np
 import pytest
 
 from v6core.glm import (
+    binomial_covariance,
+    binomial_null_model,
     build_design_matrix,
+    fit_binomial_round,
     fit_gaussian,
     fit_poisson_round,
+    local_binomial_fixed_sums,
+    local_binomial_sums,
     local_gaussian_sums,
     local_poisson_fixed_sums,
     local_poisson_sums,
     poisson_covariance,
     poisson_null_model,
+    sum_binomial_fixed_sums,
+    sum_binomial_sums,
     sum_gaussian_sums,
     sum_poisson_fixed_sums,
     sum_poisson_sums,
@@ -194,4 +201,99 @@ class TestPoisson:
     def test_poisson_covariance_no_dispersion_scaling(self):
         xtwx = np.eye(2) * 4.0
         cov = poisson_covariance(xtwx)
+        assert np.allclose(cov, np.eye(2) * 0.25)
+
+
+class TestBinomial:
+    def test_local_binomial_fixed_sums_empty_input_returns_zeros(self):
+        stats = local_binomial_fixed_sums(np.zeros(0))
+        assert stats == {"n": 0, "y_sum": 0.0}
+
+    def test_local_binomial_fixed_sums_matches_manual_computation(self):
+        y = np.array([0.0, 1.0, 1.0, 0.0, 1.0])
+        stats = local_binomial_fixed_sums(y)
+        assert stats["n"] == 5
+        assert stats["y_sum"] == pytest.approx(3.0)
+
+    def test_sum_binomial_fixed_sums_adds_across_nodes(self):
+        a = local_binomial_fixed_sums(np.array([1.0, 0.0]))
+        b = local_binomial_fixed_sums(np.array([1.0]))
+        totals = sum_binomial_fixed_sums([a, b])
+        assert totals["n"] == 3
+        assert totals["y_sum"] == pytest.approx(2.0)
+
+    def test_binomial_null_model_matches_closed_form_intercept_mle(self):
+        y = np.array([1.0, 1.0, 1.0, 0.0])  # mean = 0.75
+        fixed_sums = sum_binomial_fixed_sums([local_binomial_fixed_sums(y)])
+
+        initial_logit, deviance_null, saturated_loglik = binomial_null_model(fixed_sums)
+
+        assert initial_logit == pytest.approx(np.log(0.75 / 0.25))
+        assert deviance_null >= 0.0
+        assert saturated_loglik == 0.0
+
+    def test_local_binomial_sums_matches_manual_computation(self):
+        X = np.array([[1.0, 0.0], [1.0, 1.0]])
+        y = np.array([0.0, 1.0])
+        beta = np.array([0.0, 0.0])  # eta=0 -> mu=0.5 everywhere
+
+        stats = local_binomial_sums(X, y, beta)
+
+        mu = np.full(2, 0.5)
+        weight = mu * (1.0 - mu)
+        working_response = 0.0 + (y - mu) / weight
+        expected_xtwz = (X * weight[:, None]).T @ working_response
+        assert np.allclose(stats["xtwz"], expected_xtwz)
+        assert stats["n"] == 2
+        assert stats["n_clipped"] == 0
+
+    def test_local_binomial_sums_empty_input_returns_zeros(self):
+        stats = local_binomial_sums(np.zeros((0, 2)), np.zeros(0), np.zeros(2))
+        assert stats["n"] == 0
+        assert np.allclose(stats["xtwx"], 0.0)
+        assert stats["n_clipped"] == 0
+
+    def test_local_binomial_sums_counts_rows_beyond_the_eta_clip(self):
+        X = np.array([[1.0], [1.0]])
+        y = np.array([1.0, 0.0])
+        beta = np.array([100.0])  # eta=100, way past the +-30 clip bound
+
+        stats = local_binomial_sums(X, y, beta)
+        assert stats["n_clipped"] == 2
+
+    def test_fit_binomial_round_recovers_intercept_after_irls_convergence(self):
+        # y ~ Bernoulli(p=0.3) for every row, no predictors beyond the intercept: IRLS
+        # should converge beta[0] to logit(mean(y)).
+        rng = np.random.default_rng(0)
+        y = (rng.uniform(size=5000) < 0.3).astype(float)
+        X = build_design_matrix(np.zeros((len(y), 0)))  # intercept-only design matrix
+
+        beta = np.zeros(1)
+        for _ in range(25):
+            stats = local_binomial_sums(X, y, beta)
+            xtwx_sum, xtwz_sum, _, _, _, _ = sum_binomial_sums([stats], n_params=1)
+            beta_new, delta = fit_binomial_round(xtwx_sum, xtwz_sum, beta)
+            beta = beta_new
+            if delta <= 1e-10:
+                break
+
+        mean_y = y.mean()
+        assert beta[0] == pytest.approx(np.log(mean_y / (1.0 - mean_y)), abs=1e-6)
+
+    def test_fit_binomial_round_raises_rank_deficient_for_collinear_predictors(self):
+        x = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
+        X = np.column_stack([np.ones(5), x, 2 * x + 1])
+        y = np.array([0.0, 1.0, 0.0, 1.0, 1.0])
+        beta = np.zeros(3)
+
+        stats = local_binomial_sums(X, y, beta)
+        xtwx_sum, xtwz_sum, _, _, _, _ = sum_binomial_sums([stats], n_params=3)
+
+        with pytest.raises(InferenceError) as exc_info:
+            fit_binomial_round(xtwx_sum, xtwz_sum, beta)
+        assert exc_info.value.code == "RANK_DEFICIENT"
+
+    def test_binomial_covariance_no_dispersion_scaling(self):
+        xtwx = np.eye(2) * 4.0
+        cov = binomial_covariance(xtwx)
         assert np.allclose(cov, np.eye(2) * 0.25)

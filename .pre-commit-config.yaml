@@ -1,0 +1,18 @@
+# Runs the full test suite once, right before `git push`, so nothing broken
+# leaves this machine (grimoire's coding/precommit-config.yaml has the repo's
+# usual lint-on-commit template; this repo doesn't have that installed yet --
+# this file only adds the pre-push test gate that was asked for).
+#
+# Install with: pre-commit install --hook-type pre-push
+# (plain `pre-commit install` alone only wires the commit-time hook, which this
+# config has nothing registered for, since every hook here is stage=pre-push).
+
+repos:
+  - repo: local
+    hooks:
+      - id: tests
+        name: run test suite
+        entry: make test
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

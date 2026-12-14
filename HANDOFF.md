@@ -287,11 +287,11 @@ what's already built:
   push`, same pattern as `push-local`. It's its own workflow file, not a job added
   to `ci.yml`, specifically so the `packages: write` permission it needs is never
   exposed to a `pull_request`-triggered run (which `ci.yml` has, including from
-  forks). Unlike `smoke-affected`, there's no live-network step to be unproven
-  about here, so it ships as a normal blocking job, not `continue-on-error` — **but
-  it has never actually been run yet**, so the first real push that touches an
-  algorithm is the actual verification, the same way `8bc93f1` was for
-  `smoke-affected`. OCI image labels (source commit, version, `v6core` version,
+  forks). **First real run found it's blocked on an org permissions gap, not a
+  workflow bug — see "Still unimplemented / open" below for the full diagnosis and
+  what to do once it's unblocked.** `dev-images-publish` was switched to
+  `continue-on-error: true` as a result (temporary, remove once fixed). OCI image
+  labels (source commit, version, `v6core` version,
   vantage6 version — AGENTS.md §11's traceability list) were deliberately **not**
   wired in on this pass; `make build` itself wasn't touched since it's the exact
   path `smoke-affected` just proved live, and labels are lower-value on a
@@ -566,14 +566,29 @@ anything other than the dev network, check these:
   live dev network, for every released image); what's still open is confirming the
   GitHub Actions matrix job is reliable and timely enough to stop being
   `continue-on-error: true`.
-- `dev-images.yml` has never actually run yet — see "New gotchas". The next push
-  that touches `algorithms/` or `packages/v6core/` is the real verification
-  (`dev-images-plan` emits a valid image list, `dev-images-publish`'s `docker/
-  login-action` + `make push-dev` actually lands a package at
-  `ghcr.io/mdw-nl/mdw-v6-algorithms/dev/<name>:sha-<short-sha>`, and that package's
-  visibility gets manually flipped to public the first time it's created).
-  `release.yml` (the tag-triggered, semver, immutable-release counterpart) is a
-  separate, higher-stakes piece not started yet.
+- **`dev-images.yml` is blocked on an org permissions request — don't re-diagnose
+  this from scratch, the cause is already confirmed.** Real run
+  (`49247498051`, commit `6441472`, `descriptive_statistics`): `dev-images-plan`
+  worked, the build succeeded, `docker/login-action` succeeded, every blob layer
+  pushed (`docker push` showed `Pushed` for all 10 layers) -- it only failed at the
+  very last step, committing the manifest that actually creates the package, with
+  `error from registry: denied`. This is the well-known GHCR gotcha where creating
+  a **brand-new** package via `GITHUB_TOKEN` needs an org-level package-creation
+  permission, separate from (and not fixed by) the repo's own Settings → Actions →
+  "Workflow permissions" being Read/write (already confirmed set correctly here --
+  that's not the blocker). The user has asked the `mdw-nl` org owners for
+  package-publish rights; `dev-images-publish` is `continue-on-error: true` in the
+  meantime (added this session) so an unrelated PR touching an algorithm doesn't
+  show a red X for this. **Once the org grants permission:** remove
+  `continue-on-error: true` from `dev-images-publish`, then re-verify with the same
+  throwaway-touch-and-revert trick used for `smoke-affected`/this attempt (one-line
+  change under `algorithms/<name>/`, push, watch the run, revert) -- don't skip the
+  re-verify just because the workflow logic already looked correct once; the thing
+  that was actually unverified (package creation permissions) is exactly what
+  changed. `release.yml` (the tag-triggered, semver, immutable-release counterpart)
+  is a separate, higher-stakes piece not started yet -- it will hit this exact same
+  first-time-package-creation wall for every algorithm's first-ever release, so
+  there's no point starting it before this is resolved.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.

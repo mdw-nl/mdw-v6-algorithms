@@ -35,15 +35,21 @@ jobs:
 
   # Builds each affected image and pushes it as ghcr.io/<org>/<repo>/dev/<name>:
   # sha-<short-sha> -- disposable, for testing unreleased code on a real network,
-  # never referenced by a published study (AGENTS.md §11.1). Unlike
-  # smoke-affected, this has no live-network step to be unproven about, so it's a
-  # normal blocking job, not continue-on-error.
+  # never referenced by a published study (AGENTS.md §11.1).
   dev-images-publish:
     needs: dev-images-plan
     # Same empty-matrix trap as smoke-affected (AGENTS.md §15, HANDOFF.md): a push
     # that doesn't touch algorithms/ or packages/v6core/ must skip this job, not
     # fail the whole run.
     if: needs.dev-images-plan.outputs.images != '[]'
+    # TEMPORARY, remove once org package-creation permissions are sorted (see
+    # HANDOFF.md): the first-ever push to a new ghcr.io/mdw-nl/mdw-v6-algorithms/
+    # dev/<name> package fails with "denied" at the final manifest-write step --
+    # confirmed not a workflow bug (build + all blob layers push fine; repo's own
+    # Workflow permissions are already Read/write). User has asked the org owners
+    # for package-creation rights. continue-on-error here so unrelated pushes that
+    # touch an algorithm don't show a red X for something that isn't a code issue.
+    continue-on-error: true
     permissions:
       contents: read
       packages: write

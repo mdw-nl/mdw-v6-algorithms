@@ -261,15 +261,32 @@ what's already built:
   If the next piece of work is a federated-evaluation or train/validation-split
   feature for any existing algorithm, that's the real consumer; don't write either
   module speculatively ahead of one.
-- **`make store-json`** and **Docker-in-CI for `make smoke`** — both tracked as open
-  in "Still unimplemented / open" below, now backed by five algorithms' worth of
-  `algorithm.json`/smoke-test precedent to generalize from instead of guessing at
-  the pattern from one or two.
+- **Docker-in-CI for `make smoke`** — tracked as open in "Still unimplemented / open"
+  below, now backed by five algorithms' worth of smoke-test precedent to generalize
+  from instead of guessing at the pattern from one or two. (`make store-json` is no
+  longer on this list — see "New gotchas": the UI/algorithm-store route it fed was
+  removed this session, not just left unimplemented.)
 - Anything the user raises directly — this list isn't itself a backlog, just what's
   visible from the repo's current state.
 
 ## New gotchas (found this session, on top of the ones below)
 
+- **The vantage6 UI and algorithm store were removed from this repo entirely this
+  session, user-requested.** Previously §9.4 documented three ways to run an
+  algorithm (CLI, Python API, vantage6 UI via a self-hosted algorithm store); the
+  user decided this repo only needs the first two. This wasn't a quiet drop of
+  something already broken — it's recorded as a deliberate scope decision in
+  AGENTS.md §5/§9.4 (plus `dev-network/README.md`'s new "UI / algorithm store:
+  deliberately not run" section), precisely so a future session doesn't silently
+  resurrect half of it. Concretely: all six `algorithm.json` files deleted (nothing
+  consumed them once the store is gone); `make store-json` target removed (it was
+  only ever a TODO stub anyway); `dev-network/scripts/devnet.py`'s UI-container and
+  algorithm-store orchestration (`_try_start_store`, `link_store_to_server`,
+  `store_config_yaml`, the `vantage6-ui` docker-run block, the `UI_PORT`/
+  `STORE_PORT`/`UI_IMAGE`/`STORE_IMAGE` constants) all deleted — the dev network now
+  only brings up a server, nodes and a local registry. If UI/store support is wanted
+  back later, don't resurrect it piecemeal from memory — the pre-removal §9.4/§5
+  wording and `devnet.py`'s store orchestration are both still in git history.
 - **Resolved this session: grimoire's `testing.md` says "write tests as plain
   functions, not inside classes" (AGENTS.md §0: grimoire wins on conflicts). Every
   `Test*`-grouped test file in the repo (16 files, all of `packages/v6core/tests/`
@@ -466,18 +483,14 @@ anything other than the dev network, check these:
   class of bug; make sure any new per-category statistic has an equivalent canary.
 - **`to_jsonsafe()` must check `value is pd.NA or value is pd.NaT` before
   `np.isscalar`/`pd.isna`** — the wrong order lets `pd.NA` slip through unconverted.
-- The algorithm store isn't running in the dev network — MDW's `ghcr.io` mirror has no
-  `algorithm-store` image, and `harbor2.vantage6.ai` is unreachable from this sandbox
-  (DNS failure). This is an environmental gap, not a code bug; `dev-network/README.md`
-  documents it. `make smoke` and everything else work fine without it.
+- **Superseded this session, no longer a trap:** the algorithm store used to not run
+  in the dev network because MDW's `ghcr.io` mirror has no `algorithm-store` image and
+  `harbor2.vantage6.ai` is unreachable from this sandbox (DNS failure). That's moot
+  now — the UI/algorithm store were removed from the dev network entirely, by
+  decision, not because of this environmental gap. See "New gotchas" above.
 
 ## Still unimplemented / open
 
-- `make store-json` (auto-generating `algorithm.json` from a params model) is a stub —
-  every image's `algorithm.json` is hand-written. Worth automating now that three
-  algorithms exist to generalize the pattern from (verified last session: vantage6's
-  `AlgorithmArgumentType` enum, in `vantage6.common.enum`, is the authoritative list of
-  valid `"type"` values for hand-written JSON too — `column`/`column_list` among them).
 - Docker-in-CI for `make smoke` (standing up the full multi-container dev network
   inside a GitHub Actions job) is tracked but not investigated — see AGENTS.md §15.
   `make smoke` has only ever been run manually against the live dev network so far

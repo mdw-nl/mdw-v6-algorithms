@@ -81,13 +81,12 @@ stop and say so. Do not quietly break the rule.
 │       ├── <name>/               # Python package: core.py (pure), entrypoints.py (vantage6 shell)
 │       ├── tests/
 │       ├── Dockerfile
-│       ├── algorithm.json        # Algorithm-store metadata (generated, committed)
 │       ├── README.md             # Params, outputs, method, privacy behaviour
 │       └── CHANGELOG.md
 ├── runner/                       # `v6run` CLI + Python API for researchers (§9)
 ├── dev-network/                  # Local test vantage6 network (§5)
 │   ├── README.md
-│   ├── config/                   # Hub/server, store, UI and node configs (dev only, fake creds)
+│   ├── config/                   # Hub/server and node configs (dev only, fake creds)
 │   ├── scenarios/                # Named network setups: healthy, faulty, ...
 │   └── scripts/                  # up / down / reset / status / seed / push-image
 ├── datavalgen/                   # datavalgen schemas for our synthetic test data (§4)
@@ -225,9 +224,10 @@ would run them.
 - **Version:** the vantage6 version is pinned in `versions.toml` and matches the targeted
   major (4.x). The scripts wrap the vantage6 4.x CLI (`v6 dev ...`, `v6 server ...`,
   `v6 node ...`). Don't call the CLI directly from other places.
-- **Components:** server, UI, our own algorithm store (§9.4), and at least 3 organizations with
-  running nodes, plus **1 organization registered in the collaboration with no node
-  running** (to test timeouts and hangs).
+- **Components:** server and at least 3 organizations with running nodes, plus **1
+  organization registered in the collaboration with no node running** (to test timeouts
+  and hangs). **No vantage6 UI and no algorithm store are run** — a deliberate scope
+  decision (§9.4), not a gap. Revisit only if the user raises it again.
 - **Data:** each node mounts a datavalgen profile (§4) as its `default` database. Which
   node gets which profile is set per scenario in `dev-network/scenarios/`.
 - **Scenarios** (`make net-up SCENARIO=<name>`):
@@ -265,7 +265,6 @@ commands in docs or CI. Add a target instead.
 | `make push-local IMAGE=<name>` | Build and push to the dev network's registry |
 | `make net-up [SCENARIO=...]` / `net-down` / `net-reset` / `net-status` | Manage the dev network |
 | `make smoke IMAGE=<name>` | `push-local`, then run that image's example studies against the dev network and check the result envelopes |
-| `make store-json IMAGE=<name>` | Regenerate `algorithm.json` |
 | `make affected [BASE=<ref>]` | List the images affected by changes since `<ref>` (used by CI, §11.1) |
 
 CI runs `lint`, `test`, `build` and `smoke` (on the `faulty` scenario as well as
@@ -458,8 +457,7 @@ Use these exact names. The legacy column shows what to rename when porting.
 | Common | `filters`, `group_by`, `timeout_s`, `on_node_failure`, `database` (default `"default"`) | — |
 
 Each user-facing function has its own params model in `params.py`. That model is the
-**single source of truth** for validation, README tables, `algorithm.json` and runner
-validation.
+**single source of truth** for validation, README tables and runner validation.
 
 ### 9.2 Central result envelope
 
@@ -516,26 +514,22 @@ built by `v6core.inference`:
 - Non-regression analyses (descriptive statistics, KM) define their own shape in their
   README. They still use the envelope and the suppressed-count shape.
 
-### 9.4 Running algorithms: three ways, one contract
-We do **not** build our own UI. Researchers use one of these three:
+### 9.4 Running algorithms: two ways, one contract
+We do **not** build our own UI, and we do **not** run a vantage6 UI or any algorithm
+store (ours or the public one) at this time. This is a deliberate scope decision, not an
+oversight or a gap to fill in later — revisit only if the user raises it again.
+Researchers use one of these two:
 
 1. **`v6run` CLI** (the main route): `v6run validate study.yaml`,
    `v6run run study.yaml --out results/`, `v6run list`.
 2. **Python API**: `from v6run import run` for notebooks.
-3. **The vantage6 UI** (vantage6's own web interface), through **our own** algorithm
-   store. Every image ships a checked `algorithm.json` with only the user-facing central
-   function listed (federated functions are internal). The vantage6 UI turns it into a
-   parameter form. Generate it with `make store-json`, which uses
-   `v6 algorithm generate-store-json` if the pinned 4.x CLI has it and our own generator
-   from the params model otherwise. The generator reads type hints and docstrings, so
-   keep them accurate.
 
-All three validate against the same params model **before** a task is created.
+Both validate against the same params model **before** a task is created.
 
 **This library is our own. Never publish to the public/community vantage6 algorithm
-store.** Images are published to the GitHub Container Registry of this repo (§11.1). If we want UI forms, we run our own
-algorithm store and link it to our collaborations. The dev network includes one, so this
-can be tested.
+store, now or if a store is reintroduced later.** Images are published to the GitHub
+Container Registry of this repo (§11.1) — that's a separate thing from an algorithm
+store, and stays true regardless of the UI/store decision above.
 
 **Runner installation:** the runner (`v6run`) is the small Python tool that replaces the
 per-algorithm `run_study.py` scripts. A researcher writes a study file (§9.5) and runs
@@ -638,7 +632,7 @@ targets. They never duplicate build logic in YAML.
 |---|---|---|
 | `ci.yml` | Every PR and push to `main` | `make lint`, `make test`. Builds **only the images affected** by the change (see below). Runs `make smoke` on the `healthy` and `faulty` scenarios for those images. Nothing is pushed. |
 | `dev-images.yml` | Push to `main` | Builds the affected images and pushes them as `:sha-<short-sha>` to a separate dev path (`ghcr.io/<org>/<repo>/dev/<name>`). Lets you test unreleased versions on real test networks. Never used in studies for publication. |
-| `release.yml` | Git tag `<name>/v<semver>` (e.g. `logistic_regression/v1.2.0`) | Checks that the tag matches the version in the image's metadata and that a CHANGELOG entry exists. Reruns tests and the smoke test for that image. Builds and pushes `ghcr.io/<org>/<repo>/<name>:<semver>`, then checks the image can be pulled **anonymously** (i.e. it's public). Records the **digest** in the GitHub release notes and attaches `algorithm.json` to the release. |
+| `release.yml` | Git tag `<name>/v<semver>` (e.g. `logistic_regression/v1.2.0`) | Checks that the tag matches the version in the image's metadata and that a CHANGELOG entry exists. Reruns tests and the smoke test for that image. Builds and pushes `ghcr.io/<org>/<repo>/<name>:<semver>`, then checks the image can be pulled **anonymously** (i.e. it's public). Records the **digest** in the GitHub release notes. |
 | `v6core-release.yml` | Git tag `v6core/v<semver>` | Tests `v6core` and creates a GitHub release. No package is published: images install `v6core` from the repo at build time. |
 | `runner-release.yml` | Git tag `runner/v<semver>` | Tests the runner against the dev network and creates a GitHub release. Researchers install from that tag (§9.4). |
 | `v6core-compat.yml` | Nightly + every `v6core` PR | Runs every image's tests against the newest `v6core`. Reports, never blocks other images. |
@@ -675,12 +669,10 @@ images. Compute this in one script (`make affected`), used by both `ci.yml` and
 - Optional hardening, when the registry supports it: vulnerability scan (fails on
   critical issues), SBOM, and image signing.
 
-**After a release** (manual, until the store can be updated from CI):
-1. If we run our own algorithm store: upload the attached `algorithm.json` there,
-   referencing the image **by digest**. Never the public/community store.
-2. Tell node admins the new image name + digest if their `allowed_algorithms` lists
+**After a release** (manual):
+1. Tell node admins the new image name + digest if their `allowed_algorithms` lists
    digests.
-3. Update the version in `examples/studies/` for that image.
+2. Update the version in `examples/studies/` for that image.
 
 ---
 
@@ -713,7 +705,7 @@ images. Compute this in one script (`make affected`), used by both `ci.yml` and
 - [ ] Tests from §10, with any new data needs added as datavalgen schemas.
 - [ ] Example study added under `examples/studies/`. `make smoke` passes on `healthy`
       and `faulty`.
-- [ ] `algorithm.json` regenerated. README and CHANGELOG updated. Correct semver bump.
+- [ ] README and CHANGELOG updated. Correct semver bump.
 
 ---
 
@@ -806,7 +798,7 @@ Legacy algorithms: `average`, `fed_statistics`, `linear_regression`,
       `make affected` reports changed — plain `docker build` works fine on a
       GitHub-hosted runner (Docker preinstalled), no special runner needed.
 - [ ] **Docker-in-CI for `make smoke` specifically** is still open: standing up the
-      full dev network (server, store, 3 nodes, 1 node-less org, a local registry) as
+      full dev network (server, 3 nodes, 1 node-less org, a local registry) as
       a GitHub Actions job is a bigger undertaking (multi-container orchestration,
       resource/time limits on hosted runners, whether a self-hosted runner is needed)
       that wasn't investigated yet. `make smoke` has been run and verified manually

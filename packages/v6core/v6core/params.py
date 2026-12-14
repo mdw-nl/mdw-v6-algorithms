@@ -1,10 +1,9 @@
-"""Parameter models: single source of truth for validation, docs and store metadata (AGENTS.md §9.1).
+"""Parameter models: single source of truth for validation and docs (AGENTS.md §9.1).
 
 Each algorithm defines one Pydantic model (subclassing `V6Params`) for its `central()`
-function. That model is what `make store-json` reads to generate `algorithm.json`, what
-the runner validates a study file against before creating a task, and what `central()`
-itself calls `parse_params` with -- so all three agree by construction instead of by
-convention.
+function. That model is what the runner validates a study file against before creating
+a task, and what `central()` itself calls `parse_params` with -- so both agree by
+construction instead of by convention.
 """
 
 from pydantic import BaseModel, ConfigDict, ValidationError

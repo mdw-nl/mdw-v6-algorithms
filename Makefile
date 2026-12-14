@@ -1,4 +1,4 @@
-.PHONY: setup lint test data build push-local net-up net-down net-reset net-status smoke store-json affected
+.PHONY: setup lint test data build push-local net-up net-down net-reset net-status smoke affected
 
 IMAGE ?=
 SCENARIO ?= healthy
@@ -54,10 +54,6 @@ net-status:
 smoke: push-local
 	@test -n "$(IMAGE)" || (echo "Usage: make smoke IMAGE=<name>" >&2; exit 1)
 	uv run python dev-network/scripts/smoke.py $(IMAGE)
-
-store-json:
-	@test -n "$(IMAGE)" || (echo "Usage: make store-json IMAGE=<name>" >&2; exit 1)
-	@echo "TODO: generate algorithms/$(IMAGE)/algorithm.json from its params model (not yet implemented)."
 
 # make affected [BASE=<ref>]  -- images touched since BASE, or affected indirectly
 # by a change to packages/v6core, docker/, versions.toml or datavalgen/schemas/

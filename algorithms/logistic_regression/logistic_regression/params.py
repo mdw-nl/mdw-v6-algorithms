@@ -1,8 +1,7 @@
 """Parameter model for `logistic_regression.central()` (AGENTS.md §9.1).
 
-Single source of truth: this model is what `central()` validates requests against,
-what `make store-json` will read to generate `algorithm.json`, and what the runner
-validates a study file against before creating a task.
+Single source of truth: this model is what `central()` validates requests against
+and what the runner validates a study file against before creating a task.
 
 `l1_penalty` (default 0) selects the method: `0` is IRLS (increment 1), `> 0` is ADMM
 (increment 2, absorbing the legacy `admm_logistic_regression`). The user never

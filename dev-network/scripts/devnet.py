@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dev network orchestration (AGENTS.md §5).
 
-Wraps the pinned vantage6 4.x CLI (`v6 server/node/algorithm-store`) and `docker`
+Wraps the pinned vantage6 4.x CLI (`v6 server/node`) and `docker`
 directly -- the scripts never call a different CLI than the one pinned in
 versions.toml. Forked from the proven pattern in the sibling repo
 `v6-infrastructure-sh/infrastructure/{setup,shutdown,functions}.sh` (server start,
@@ -39,8 +39,6 @@ DATAVALGEN_DIR = REPO_ROOT / "datavalgen" / "generated"
 
 SERVER_NAME = "mdw_v6_dev"
 SERVER_PORT = 7601
-UI_PORT = 7600
-STORE_PORT = 7602
 API_PATH = "/api"
 REGISTRY_NAME = "mdw-v6-dev-registry"
 REGISTRY_PORT = 5151
@@ -53,15 +51,6 @@ V6_IMAGE_REGISTRY = "ghcr.io/mdw-nl/vantage6/infrastructure"
 V6_IMAGE_TAG = "4.14.0-rc8"
 SERVER_IMAGE = f"{V6_IMAGE_REGISTRY}/server-lite:{V6_IMAGE_TAG}"
 NODE_IMAGE = f"{V6_IMAGE_REGISTRY}/node-lite:{V6_IMAGE_TAG}"
-UI_IMAGE = f"{V6_IMAGE_REGISTRY}/ui:{V6_IMAGE_TAG}"
-# vantage6's own default is "infrastructure/algorithm-store:<version>"
-# (vantage6.common.globals.DEFAULT_ALGO_STORE_IMAGE) -- this is the equivalent on
-# MDW's mirror. As of this writing MDW has not published this image (only
-# server-lite/node-lite/ui), and the upstream community image lives on
-# harbor2.vantage6.ai, which this environment cannot reach (DNS fails). The store
-# step below is best-effort and must never abort the rest of `up` when the image
-# can't be pulled -- see `_try_start_store`.
-STORE_IMAGE = f"{V6_IMAGE_REGISTRY}/algorithm-store:{V6_IMAGE_TAG}"
 
 ADMIN_USERNAME = "dev_admin"
 ADMIN_PASSWORD = "ior8ahP7ahqu3ees"  # dev-only, fake, committed on purpose
@@ -115,23 +104,6 @@ jwt_secret_key: {uuid.uuid5(uuid.NAMESPACE_DNS, SERVER_NAME)}
 port: '{SERVER_PORT}'
 uri: sqlite:///default.sqlite
 server_url: {HOST_FROM_CONTAINERS}:{SERVER_PORT}{API_PATH}
-"""
-
-
-def store_config_yaml() -> str:
-    return f"""\
-allow_drop_all: true
-description: 'MDW v6 algorithms dev algorithm store (fake creds, dev only)'
-ip: 0.0.0.0
-{_LOGGING_YAML}\
-port: '{STORE_PORT}'
-uri: sqlite:///store.sqlite
-root_user:
-  v6_server_uri: {HOST_FROM_CONTAINERS}:{SERVER_PORT}{API_PATH}
-  username: {ADMIN_USERNAME}
-policies:
-  algorithm_view: public
-  allow_localhost: true
 """
 
 
@@ -292,37 +264,6 @@ def cmd_up(args: argparse.Namespace) -> None:
         ]
     )
 
-    store_up = _try_start_store()
-
-    ui_running = subprocess.run(["docker", "ps", "-qf", "name=vantage6-ui"], capture_output=True, text=True)
-    if not ui_running.stdout.strip():
-        subprocess.run(["docker", "rm", "-f", "vantage6-ui"], capture_output=True)
-        run(
-            [
-                "docker",
-                "run",
-                "--rm",
-                "-d",
-                "--name",
-                "vantage6-ui",
-                "-p",
-                f"{UI_PORT}:80",
-                "-e",
-                f"SERVER_URL=http://localhost:{SERVER_PORT}",
-                "-e",
-                f"API_PATH={API_PATH}",
-                UI_IMAGE,
-            ]
-        )
-
-    if store_up:
-        link_store_to_server()
-    else:
-        log(
-            "skipping store-to-server linking: algorithm store did not start "
-            "(see the warning above). Server, UI and nodes are unaffected."
-        )
-
     for org in scenario["organizations"]:
         if not org.get("node", False):
             log(f"organization '{org['name']}' has no node (intentionally) -- registered, not started")
@@ -351,59 +292,7 @@ def cmd_up(args: argparse.Namespace) -> None:
     log(f"dev network up: scenario='{args.scenario}', server http://localhost:{SERVER_PORT}{API_PATH}")
 
 
-def _try_start_store() -> bool:
-    """Start the algorithm store. Returns False (never raises) if the image can't be
-    pulled -- a missing store must not take down the rest of the network (the server,
-    UI and nodes are independently useful without it)."""
-    store_config_path = GENERATED_DIR / f"{SERVER_NAME}_store.yaml"
-    store_config_path.write_text(store_config_yaml())
-    try:
-        run(
-            [
-                "v6",
-                "algorithm-store",
-                "start",
-                "--user",
-                "--keep",
-                "-c",
-                str(store_config_path),
-                "--name",
-                f"{SERVER_NAME}_store",
-                "--image",
-                STORE_IMAGE,
-            ]
-        )
-    except subprocess.CalledProcessError as exc:
-        log(f"WARNING: could not start the algorithm store ({exc}); continuing without it")
-        return False
-    log("waiting for algorithm store health endpoint")
-    if not wait_for_http(f"http://localhost:{STORE_PORT}{API_PATH}/health", timeout_s=30.0):
-        log("WARNING: algorithm store did not become healthy; continuing without it")
-        return False
-    return True
-
-
-def link_store_to_server() -> None:
-    from vantage6.client import Client
-
-    client = Client("http://localhost", SERVER_PORT, API_PATH, log_level="warn")
-    client.authenticate(ADMIN_USERNAME, ADMIN_PASSWORD)
-    existing = client.store.list().get("data", [])
-    local_store_url = f"http://localhost:{STORE_PORT}{API_PATH}"
-    if local_store_url not in [s["url"] for s in existing]:
-        client.store.create(
-            algorithm_store_url=local_store_url,
-            name="mdw-v6-dev-store",
-            all_collaborations=True,
-            force=True,
-        )
-        log("linked local algorithm store to server")
-    else:
-        log("local algorithm store already linked")
-
-
 def cmd_down(_args: argparse.Namespace) -> None:
-    subprocess.run(["docker", "rm", "-f", "vantage6-ui"], capture_output=True)
     subprocess.run(["docker", "rm", "-f", REGISTRY_NAME], capture_output=True)
     for scenario_path in SCENARIOS_DIR.glob("*.yaml"):
         scenario = yaml.safe_load(scenario_path.read_text())
@@ -412,18 +301,12 @@ def cmd_down(_args: argparse.Namespace) -> None:
                 ["v6", "node", "stop", "--user", "-n", f"{SERVER_NAME}_node_{org['name']}"],
                 capture_output=True,
             )
-    subprocess.run(
-        ["v6", "algorithm-store", "stop", "--user", "-n", f"{SERVER_NAME}_store"], capture_output=True
-    )
     subprocess.run(["v6", "server", "stop", "--user", "-n", SERVER_NAME], capture_output=True)
     # Belt-and-braces: remove by label/name directly too, in case `v6 ... stop` missed
     # a container that was started with --keep from a previous, differently-shaped run.
-    for name_fragment in (SERVER_NAME, f"{SERVER_NAME}_store"):
-        result = subprocess.run(
-            ["docker", "ps", "-aqf", f"name={name_fragment}"], capture_output=True, text=True
-        )
-        for container_id in result.stdout.split():
-            subprocess.run(["docker", "rm", "-f", container_id], capture_output=True)
+    result = subprocess.run(["docker", "ps", "-aqf", f"name={SERVER_NAME}"], capture_output=True, text=True)
+    for container_id in result.stdout.split():
+        subprocess.run(["docker", "rm", "-f", container_id], capture_output=True)
     log("dev network down")
 
 
@@ -436,8 +319,6 @@ def _remove_local_vantage6_state() -> None:
     for relative in (
         f".local/share/vantage6/server/{SERVER_NAME}",
         f".cache/vantage6/server/{SERVER_NAME}",
-        f".local/share/vantage6/server/{SERVER_NAME}_store",
-        f".cache/vantage6/server/{SERVER_NAME}_store",
     ):
         path = home / relative
         if path.exists():

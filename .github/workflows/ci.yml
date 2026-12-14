@@ -45,7 +45,7 @@ jobs:
             echo "::endgroup::"
           done
 
-  # `make smoke` (standing up the full dev network -- server, store, 3 nodes, 1
+  # `make smoke` (standing up the full dev network -- server, 3 nodes, 1
   # node-less org, a local registry -- inside a GitHub Actions job) is intentionally
   # NOT wired into CI yet. This is AGENTS.md §15's open decision: Docker-in-CI for a
   # multi-container vantage6 network needs its own runner/resource investigation, not

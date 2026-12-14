@@ -1,8 +1,7 @@
 """Parameter model for `poisson_regression.central()` (AGENTS.md §9.1).
 
-Single source of truth: this model is what `central()` validates requests against,
-what `make store-json` will read to generate `algorithm.json`, and what the runner
-validates a study file against before creating a task.
+Single source of truth: this model is what `central()` validates requests against
+and what the runner validates a study file against before creating a task.
 """
 
 from typing import Any

@@ -295,6 +295,16 @@ what's already built:
   traceability list) were deliberately **not** wired in; lower value on a
   disposable dev tag than on a real release — revisit when `release.yml` gets
   built.
+  **Deliberately left fully automatic, no approval gate, user-confirmed**: pushing
+  directly to `main` repeatedly for throwaway test commits this session made the
+  auto-publish-on-every-push behavior feel noisier than intended, prompting the
+  question of whether to add a GitHub Environment approval gate. Decided against
+  it — these are `dev/<name>:sha-...` tags, never used in a published study
+  (low blast radius by design), the actually sensitive gated path is `release.yml`
+  (not built yet), and once real work moves to feature branches + PRs, "push to
+  main" naturally means "one merged, reviewed PR," not "every commit" — the noise
+  was this session's direct-to-main testing pattern, not the workflow's design.
+  Don't re-propose a gate here without the user raising it again.
 - **A recursive `make` call inside a Makefile recipe leaks "Entering directory"/
   "Leaving directory" noise into its stdout, corrupting anything parsing that
   output** — caught locally before it ever reached CI: `make affected-json`'s first

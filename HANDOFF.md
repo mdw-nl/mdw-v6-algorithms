@@ -296,10 +296,17 @@ what's already built:
 - **RESOLVED this session: `smoke-affected` and `dev-images-publish` both proven on
   a real run after the above fix** (`descriptive_statistics`, commit `c90fc500`,
   runs `49263484167`/`49263484187`) — `continue-on-error: true` removed from
-  `dev-images-publish` as a result. Two separate real-run confirmations for
-  `smoke-affected` now (this one plus the earlier `8bc93f1`); still short of "a few
-  runs" across *different* algorithms before promoting `smoke-affected` itself out
-  of `continue-on-error` — that's still open, see below.
+  `dev-images-publish` as a result.
+- **RESOLVED this session: `smoke-affected` promoted off `continue-on-error`
+  too**, after a third clean real run (commit `364e68b`, run `49265395498`) — all
+  three runs were against `descriptive_statistics` specifically, not a spread of
+  algorithms, so the real timing/resource picture for a heavier image (e.g.
+  `logistic_regression`'s two studies per scenario, or an iterative algorithm's
+  several polling rounds) is still a real unknown, not just a formality skipped.
+  `timeout-minutes` tightened 45 → 25 based on the ~6m18s/image data point in
+  hand; if a future image's `smoke-affected` run times out near 25 minutes,
+  that's new information to raise the budget with, not a sign the promotion was
+  premature.
 - **`dev-images.yml` added this session** (`dev-images-plan`/`dev-images-publish`),
   building and pushing each affected image as `ghcr.io/<org>/<repo>/dev/<name>:
   sha-<short-sha>` on every push to `main` — a new `make push-dev IMAGE=<name>
@@ -581,11 +588,13 @@ anything other than the dev network, check these:
 
 ## Still unimplemented / open
 
-- `smoke-affected`'s promotion from non-blocking to a required CI check — see "New
-  gotchas" and AGENTS.md §15. `make smoke` itself is proven (manually, against the
-  live dev network, for every released image); what's still open is confirming the
-  GitHub Actions matrix job is reliable and timely enough to stop being
-  `continue-on-error: true`.
+- **`smoke-affected` is now a required check, promoted after three real runs — but
+  all three were `descriptive_statistics`.** See "New gotchas". `timeout-minutes:
+  25` is calibrated off one algorithm's timing data (~6m18s, one study per
+  scenario, no iteration loop). The first push that affects a heavier image
+  (`logistic_regression`'s two studies, or any of the iterative GLM/survival
+  algorithms with several polling rounds) is the real test of whether 25 minutes
+  holds up — if it times out, raise the budget, don't assume something's broken.
 - **RESOLVED this session: `dev-images.yml` is fully working end-to-end**, see "New
   gotchas" above for both fixes involved (repo-level Actions permissions, and the
   GHCR brand-new-package-creation "denied" issue, resolved by the user manually

@@ -59,9 +59,10 @@ jobs:
 
   # `make smoke` (standing up the full dev network -- server, 3 nodes, 1 node-less
   # org, a local registry -- inside a GitHub Actions job) is wired in below
-  # (`smoke-plan`/`smoke-affected`), but deliberately non-blocking
-  # (`continue-on-error: true`) until a few real runs confirm GH-hosted runners have
-  # enough headroom and the timing is acceptable (AGENTS.md §15, HANDOFF.md).
+  # (`smoke-plan`/`smoke-affected`). Promoted to a required check after three clean
+  # real runs against `descriptive_statistics` confirmed GH-hosted runners have
+  # enough headroom and the timing is well within budget (AGENTS.md §15,
+  # HANDOFF.md) -- ~6m18s total per image against the original 45-minute guess.
 
   smoke-plan:
     runs-on: ubuntu-latest
@@ -90,9 +91,6 @@ jobs:
           images=$(make affected-json BASE="$BASE")
           echo "images=$images" >> "$GITHUB_OUTPUT"
 
-  # Non-blocking (continue-on-error) until proven reliable on a real runner -- see
-  # the comment above. Promote by removing continue-on-error (and tightening
-  # timeout-minutes) once a few PRs confirm it.
   smoke-affected:
     needs: smoke-plan
     # An empty matrix doesn't skip cleanly -- GitHub Actions fails the whole run with
@@ -100,9 +98,12 @@ jobs:
     # https://github.com/mdw-nl/mdw-v6-algorithms/actions/runs/49243512563). This `if`
     # guard is load-bearing, not redundant with matrix's own empty-array handling.
     if: needs.smoke-plan.outputs.images != '[]'
-    continue-on-error: true
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Tightened from 45 after real data (~6m18s/image for descriptive_statistics,
+    # one study per scenario) -- still generous headroom for a multi-study or
+    # multi-round image (e.g. logistic_regression's two studies, or an iterative
+    # algorithm's several polling rounds) not yet measured on a real runner.
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

@@ -803,16 +803,14 @@ Legacy algorithms: `average`, `fed_statistics`, `linear_regression`,
       `smoke-plan`/`smoke-affected` — a GitHub Actions matrix, one job per affected
       image (computed the same way `build-affected` does), each looping `make smoke`
       over the `healthy` and `faulty` scenarios in turn (`net-up`/`net-reset` between
-      them, per the scenario-switch trap in HANDOFF.md). Resource/timing on a
-      GH-hosted runner were genuinely unverified when this was wired in, so the job
-      runs with `continue-on-error: true` and a first-pass `timeout-minutes: 45` —
-      **non-blocking until a few real runs prove it reliable**, then promote by
-      removing `continue-on-error` and tightening the timeout. See HANDOFF.md for
-      the promotion follow-up. Whether GH-hosted `ubuntu-latest` (2 vCPU/7GB) has
-      enough headroom for server + 3 nodes + the algorithm container + registry at
-      once, and whether it can resolve `ghcr.io/mdw-nl/...` at all (this sandbox's
-      DNS can't), are exactly what the first real runs need to confirm — not
-      assumed here. If either turns out false, a self-hosted runner is the fallback,
-      not yet proven necessary.
+      them, per the scenario-switch trap in HANDOFF.md). **Promoted to a required
+      check** after three clean real runs (see HANDOFF.md): GH-hosted `ubuntu-latest`
+      (2 vCPU/7GB) has plenty of headroom for server + 3 nodes + the algorithm
+      container + registry at once and resolves `ghcr.io/mdw-nl/...` fine — no
+      self-hosted runner needed. `continue-on-error` removed; `timeout-minutes`
+      tightened from the original 45-minute guess to 25 (real data: ~6m18s/image for
+      `descriptive_statistics`, one study per scenario — still generous headroom for
+      a heavier image not yet measured, e.g. `logistic_regression`'s two studies per
+      scenario).
 
 

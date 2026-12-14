@@ -99,11 +99,15 @@ jobs:
     # guard is load-bearing, not redundant with matrix's own empty-array handling.
     if: needs.smoke-plan.outputs.images != '[]'
     runs-on: ubuntu-latest
-    # Tightened from 45 after real data (~6m18s/image for descriptive_statistics,
-    # one study per scenario) -- still generous headroom for a multi-study or
-    # multi-round image (e.g. logistic_regression's two studies, or an iterative
-    # algorithm's several polling rounds) not yet measured on a real runner.
-    timeout-minutes: 25
+    # Calibrated off two real images: descriptive_statistics (~6m18s, one study
+    # per scenario) and logistic_regression (~20m16s, two studies -- IRLS + ADMM --
+    # per scenario: not 2x descriptive_statistics' time but ~3.7x, likely ADMM's
+    # extra convergence rounds). 25 only gave logistic_regression ~19% margin, too
+    # thin to avoid flaky timeouts from ordinary runner variance -- bumped to 35.
+    # Other algorithms (iterative GLM/survival, several polling rounds) still
+    # unmeasured; if one of those times out near 35, that's new information to
+    # raise the budget with again, not evidence of a regression.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:

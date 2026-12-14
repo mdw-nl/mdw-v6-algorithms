@@ -807,10 +807,11 @@ Legacy algorithms: `average`, `fed_statistics`, `linear_regression`,
       check** after three clean real runs (see HANDOFF.md): GH-hosted `ubuntu-latest`
       (2 vCPU/7GB) has plenty of headroom for server + 3 nodes + the algorithm
       container + registry at once and resolves `ghcr.io/mdw-nl/...` fine — no
-      self-hosted runner needed. `continue-on-error` removed; `timeout-minutes`
-      tightened from the original 45-minute guess to 25 (real data: ~6m18s/image for
-      `descriptive_statistics`, one study per scenario — still generous headroom for
-      a heavier image not yet measured, e.g. `logistic_regression`'s two studies per
-      scenario).
+      self-hosted runner needed. `continue-on-error` removed; `timeout-minutes` is
+      now 35, calibrated off two real images (see HANDOFF.md): `descriptive_statistics`
+      (~6m18s, one study/scenario) and `logistic_regression` (~20m16s, two
+      studies/scenario — IRLS + ADMM, ~3.7x not 2x the single-study time). An
+      iterative GLM/survival algorithm with several polling rounds hasn't been
+      measured yet; raise the budget again if one comes close to 35.
 
 

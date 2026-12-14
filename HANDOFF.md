@@ -331,9 +331,15 @@ what's already built:
   job instances, so `smoke-affected`/`dev-images-publish` both need
   `if: needs.<plan-job>.outputs.images != '[]'` as a load-bearing guard, not a
   redundant one. Promoted off `continue-on-error: true` after three clean real
-  runs; `timeout-minutes` tightened 45 → 25 based on real timing (~6m18s/image).
-  **All three runs were the same algorithm** (`descriptive_statistics`) — see
-  "Still unimplemented / open" for what that leaves unverified.
+  runs against `descriptive_statistics` (~6m18s/image); `timeout-minutes` tightened
+  45 → 25 accordingly. **`logistic_regression`'s first real run (commit `f70cbd1`)
+  then confirmed 25 was too tight for a heavier image**: two studies per scenario
+  (IRLS + ADMM) took ~20m16s total — not 2x `descriptive_statistics`'s time but
+  ~3.7x (likely ADMM's extra convergence rounds), leaving only ~19% margin against
+  25 minutes. Bumped to `timeout-minutes: 35` for safety headroom against ordinary
+  runner variance, not because it actually timed out. Other algorithms (iterative
+  GLM/survival, several polling rounds) are still unmeasured — if one of those
+  comes close to 35, raise the budget again the same way.
 - **The vantage6 UI and algorithm store were removed from this repo entirely this
   session, user-requested.** Previously §9.4 documented three ways to run an
   algorithm (CLI, Python API, vantage6 UI via a self-hosted algorithm store); the
@@ -554,19 +560,15 @@ anything other than the dev network, check these:
 
 ## Still unimplemented / open
 
-- **Confirm the GHCR package-creation fix covers every algorithm, not just
-  `descriptive_statistics`.** The first push that builds a *different* algorithm's
-  dev image for the first time is the real test — if it comes back `denied`, that
-  specific algorithm's package just needs the same one-time manual push
-  `descriptive_statistics` got (see "New gotchas"), not a workflow-file fix.
+- **Confirmed: the GHCR "denied" issue is per-algorithm, not a one-time fix —
+  `logistic_regression`'s first `dev-images-publish` run (commit `f70cbd1`) hit
+  the exact same brand-new-package-creation 403 `descriptive_statistics` did.**
+  Every other algorithm's *first-ever* dev-image push will need the same one-time
+  manual `docker push` from an authenticated admin before `dev-images-publish` can
+  create that package — not a workflow bug each time, just an expected one-time
+  step per algorithm, not yet done for anything but `descriptive_statistics`.
   `release.yml` (the tag-triggered, semver, immutable-release counterpart) is a
   separate, higher-stakes piece not started yet.
-- **Confirm `smoke-affected`'s `timeout-minutes: 25` holds for a heavier image.**
-  All three promotion runs were `descriptive_statistics` (one study per scenario,
-  no iteration loop) — the first push affecting `logistic_regression` (two
-  studies per scenario) or an iterative GLM/survival algorithm (several polling
-  rounds) is the real test. If it times out, raise the budget; that's new
-  information, not evidence the promotion was premature.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.

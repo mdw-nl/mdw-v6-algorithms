@@ -261,16 +261,40 @@ what's already built:
   If the next piece of work is a federated-evaluation or train/validation-split
   feature for any existing algorithm, that's the real consumer; don't write either
   module speculatively ahead of one.
-- **Docker-in-CI for `make smoke`** — tracked as open in "Still unimplemented / open"
-  below, now backed by five algorithms' worth of smoke-test precedent to generalize
-  from instead of guessing at the pattern from one or two. (`make store-json` is no
-  longer on this list — see "New gotchas": the UI/algorithm-store route it fed was
-  removed this session, not just left unimplemented.)
+- **Promote `smoke-affected` from non-blocking to a required check** — see "New
+  gotchas": it's wired into `ci.yml` this session but deliberately
+  `continue-on-error: true` until a few real PRs confirm GH-hosted runners have
+  enough headroom and the ~45-minute timeout budget is realistic. Once proven,
+  removing `continue-on-error` (and tightening `timeout-minutes`) is the whole
+  promotion. (`make store-json` is no longer on this list — see "New gotchas": the
+  UI/algorithm-store route it fed was removed a previous session, not just left
+  unimplemented.)
 - Anything the user raises directly — this list isn't itself a backlog, just what's
   visible from the repo's current state.
 
 ## New gotchas (found this session, on top of the ones below)
 
+- **`make smoke` is now wired into `ci.yml` (`smoke-plan`/`smoke-affected`), but
+  deliberately non-blocking (`continue-on-error: true`) — don't remove that flag
+  without real runs backing it up.** Two things were genuine unknowns when this was
+  written, not just theoretical: whether a GH-hosted `ubuntu-latest` runner (2
+  vCPU/7GB) has enough headroom to run server + 3 nodes + the algorithm container +
+  registry at once, and how long a full cycle actually takes against GH Actions'
+  network (this sandbox's DNS can't reach `ghcr.io/mdw-nl/...` at all, so timing
+  could never be measured here). `smoke-plan` computes the affected-images list as
+  JSON (same `make affected`/`BASE` logic `build-affected` already used, reshaped
+  with `jq` for `strategy.matrix` — `make affected` itself wasn't touched);
+  `smoke-affected` matrixes one job per affected image (parallel, not sequential —
+  a `packages/v6core/` change affects all 6 images, and 6×2-scenario full network
+  cycles back-to-back on one runner would make that PR's CI very slow), each job
+  looping the `healthy` then `faulty` scenario with `make net-reset SCENARIO=faulty`
+  for the switch (not `net-up` — reusing the documented `UNIQUE constraint failed`
+  trap below). Everything pushed here goes to the dev network's own throwaway local
+  registry, never GHCR — no secrets, no `packages: write`, nothing public. If a few
+  real PRs show this is reliable and the `timeout-minutes: 45` budget is realistic,
+  **promotion is just deleting `continue-on-error: true`** (and tightening the
+  timeout) — not a redesign. If it turns out GH-hosted runners don't have enough
+  resources, the fallback is a self-hosted runner, not yet proven necessary.
 - **The vantage6 UI and algorithm store were removed from this repo entirely this
   session, user-requested.** Previously §9.4 documented three ways to run an
   algorithm (CLI, Python API, vantage6 UI via a self-hosted algorithm store); the
@@ -491,11 +515,11 @@ anything other than the dev network, check these:
 
 ## Still unimplemented / open
 
-- Docker-in-CI for `make smoke` (standing up the full multi-container dev network
-  inside a GitHub Actions job) is tracked but not investigated — see AGENTS.md §15.
-  `make smoke` has only ever been run manually against the live dev network so far
-  (for all four images, both scenarios — `logistic_regression`'s run now covers both
-  its example studies, IRLS and ADMM, per push).
+- `smoke-affected`'s promotion from non-blocking to a required CI check — see "New
+  gotchas" and AGENTS.md §15. `make smoke` itself is proven (manually, against the
+  live dev network, for every released image); what's still open is confirming the
+  GitHub Actions matrix job is reliable and timely enough to stop being
+  `continue-on-error: true`.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.

@@ -797,13 +797,20 @@ Legacy algorithms: `average`, `fed_statistics`, `linear_regression`,
       `make data`, `make lint`, `make test`, then `make build` for every image
       `make affected` reports changed — plain `docker build` works fine on a
       GitHub-hosted runner (Docker preinstalled), no special runner needed.
-- [ ] **Docker-in-CI for `make smoke` specifically** is still open: standing up the
-      full dev network (server, 3 nodes, 1 node-less org, a local registry) as
-      a GitHub Actions job is a bigger undertaking (multi-container orchestration,
-      resource/time limits on hosted runners, whether a self-hosted runner is needed)
-      that wasn't investigated yet. `make smoke` has been run and verified manually
-      against a live dev network for `descriptive_statistics` (both `healthy` and
-      `faulty` scenarios); automating that in CI is tracked follow-up work, not
-      something CI currently does.
+- [x] **Docker-in-CI for `make smoke` specifically:** wired into `ci.yml` as
+      `smoke-plan`/`smoke-affected` — a GitHub Actions matrix, one job per affected
+      image (computed the same way `build-affected` does), each looping `make smoke`
+      over the `healthy` and `faulty` scenarios in turn (`net-up`/`net-reset` between
+      them, per the scenario-switch trap in HANDOFF.md). Resource/timing on a
+      GH-hosted runner were genuinely unverified when this was wired in, so the job
+      runs with `continue-on-error: true` and a first-pass `timeout-minutes: 45` —
+      **non-blocking until a few real runs prove it reliable**, then promote by
+      removing `continue-on-error` and tightening the timeout. See HANDOFF.md for
+      the promotion follow-up. Whether GH-hosted `ubuntu-latest` (2 vCPU/7GB) has
+      enough headroom for server + 3 nodes + the algorithm container + registry at
+      once, and whether it can resolve `ghcr.io/mdw-nl/...` at all (this sandbox's
+      DNS can't), are exactly what the first real runs need to confirm — not
+      assumed here. If either turns out false, a self-hosted runner is the fallback,
+      not yet proven necessary.
 
 

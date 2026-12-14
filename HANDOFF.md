@@ -253,60 +253,30 @@ direction, re-read AGENTS.md in full for anything that assumed the porting list 
 still open, and consider these, roughly in order of how directly they follow from
 what's already built:
 
-- **Resolve the grimoire test-style conflict** (flagged, not resolved, for two
-  sessions running now — see "New gotchas" below). It's cheap and has been deferred
-  twice already; every new test file written since makes the eventual cleanup
-  larger.
 - **`evaluation`/`split` `v6core` modules** — deferred until a real consumer exists.
   If the next piece of work is a federated-evaluation or train/validation-split
   feature for any existing algorithm, that's the real consumer; don't write either
   module speculatively ahead of one.
-- **Promote `smoke-affected` from non-blocking to a required check** — see "New
-  gotchas": it's wired into `ci.yml` this session but deliberately
-  `continue-on-error: true` until a few real PRs confirm GH-hosted runners have
-  enough headroom and the ~45-minute timeout budget is realistic. Once proven,
-  removing `continue-on-error` (and tightening `timeout-minutes`) is the whole
-  promotion. (`make store-json` is no longer on this list — see "New gotchas": the
-  UI/algorithm-store route it fed was removed a previous session, not just left
-  unimplemented.)
 - Anything the user raises directly — this list isn't itself a backlog, just what's
   visible from the repo's current state.
 
 ## New gotchas (found this session, on top of the ones below)
 
-- **RESOLVED this session: CI/CD was briefly broken repo-wide by a *repo-level*
-  (not org-level) Actions-permissions setting — don't assume "it's the org" if
-  something like this recurs.** A logistic_regression trigger attempt (commit
-  `e55abc2`) came back `startup_failure` with **zero jobs created**, for both
-  `ci.yml` and `dev-images.yml` identically: `"The actions actions/checkout@v4 and
-  docker/login-action@v3 are not allowed in mdw-nl/mdw-v6-algorithms because all
-  actions must be from a repository owned by mdw-nl."` This repo's own Settings →
-  Actions → General → "Actions permissions" had been switched to the restrictive
-  "Allow mdw-nl actions and reusable workflows" option — initially assumed to be an
-  *org*-wide policy change (since it arrived around the same time as the org
-  owners reviewing a package-publish permission request), but the user correctly
-  pointed out `ideal4omop-poc` publishes packages fine in the same org, which rules
-  out an org-wide ceiling being the blocker — Actions permissions is configurable
-  per-repo underneath whatever the org allows, and only *this* repo's setting was
-  restrictive. Fixed by the user switching this repo's own setting (not an org
-  setting, no org admin needed). **If this recurs, check the repo's own Actions
-  permissions first, not the org's**, and compare against a sibling repo that still
-  works. Confirmed fixed by a real green run (`49263484167`/`49263484187`, commit
-  `c90fc500`).
-- **RESOLVED this session: `smoke-affected` and `dev-images-publish` both proven on
-  a real run after the above fix** (`descriptive_statistics`, commit `c90fc500`,
-  runs `49263484167`/`49263484187`) — `continue-on-error: true` removed from
-  `dev-images-publish` as a result.
-- **RESOLVED this session: `smoke-affected` promoted off `continue-on-error`
-  too**, after a third clean real run (commit `364e68b`, run `49265395498`) — all
-  three runs were against `descriptive_statistics` specifically, not a spread of
-  algorithms, so the real timing/resource picture for a heavier image (e.g.
-  `logistic_regression`'s two studies per scenario, or an iterative algorithm's
-  several polling rounds) is still a real unknown, not just a formality skipped.
-  `timeout-minutes` tightened 45 → 25 based on the ~6m18s/image data point in
-  hand; if a future image's `smoke-affected` run times out near 25 minutes,
-  that's new information to raise the budget with, not a sign the promotion was
-  premature.
+- **Actions permissions were briefly broken repo-wide this session by a
+  *repo-level* (not org-level) GitHub setting — fixed, but worth remembering the
+  diagnosis if it recurs.** A `startup_failure` with **zero jobs created** hit
+  both `ci.yml` and `dev-images.yml` identically: `"The actions
+  actions/checkout@v4 and docker/login-action@v3 are not allowed in
+  mdw-nl/mdw-v6-algorithms because all actions must be from a repository owned by
+  mdw-nl."` This repo's own Settings → Actions → General → "Actions permissions"
+  had been switched to the restrictive "Allow mdw-nl actions and reusable
+  workflows" option. Initially assumed to be an *org*-wide policy (it arrived
+  around the same time as an org package-publish permissions review), but
+  `ideal4omop-poc` publishing packages fine in the same org ruled that out —
+  Actions permissions is configurable per-repo underneath whatever the org allows,
+  and only this repo's setting was restrictive. **If this recurs, check the repo's
+  own Actions permissions first, not the org's**, and compare against a sibling
+  repo that still works.
 - **`dev-images.yml` added this session** (`dev-images-plan`/`dev-images-publish`),
   building and pushing each affected image as `ghcr.io/<org>/<repo>/dev/<name>:
   sha-<short-sha>` on every push to `main` — a new `make push-dev IMAGE=<name>
@@ -314,16 +284,17 @@ what's already built:
   push`, same pattern as `push-local`. It's its own workflow file, not a job added
   to `ci.yml`, specifically so the `packages: write` permission it needs is never
   exposed to a `pull_request`-triggered run (which `ci.yml` has, including from
-  forks). **First real run found it's blocked on an org permissions gap, not a
-  workflow bug — see "Still unimplemented / open" below for the full diagnosis and
-  what to do once it's unblocked.** `dev-images-publish` was switched to
-  `continue-on-error: true` as a result (temporary, remove once fixed). OCI image
-  labels (source commit, version, `v6core` version,
-  vantage6 version — AGENTS.md §11's traceability list) were deliberately **not**
-  wired in on this pass; `make build` itself wasn't touched since it's the exact
-  path `smoke-affected` just proved live, and labels are lower-value on a
-  disposable sha-tagged dev image than on a real release — revisit when
-  `release.yml` gets built.
+  forks). Two separate issues blocked the first real runs (both now fixed, the
+  first is the Actions-permissions entry above): a GHCR "denied" error at the
+  final manifest-write step when `GITHUB_TOKEN` creates a **brand-new** package
+  for the first time — resolved by the user manually pushing
+  `descriptive_statistics`'s package once from their own credentials.
+  **Not yet confirmed whether every other algorithm's package needs that same
+  one-time manual push** — see "Still unimplemented / open". OCI image labels
+  (source commit, version, `v6core` version, vantage6 version — AGENTS.md §11's
+  traceability list) were deliberately **not** wired in; lower value on a
+  disposable dev tag than on a real release — revisit when `release.yml` gets
+  built.
 - **A recursive `make` call inside a Makefile recipe leaks "Entering directory"/
   "Leaving directory" noise into its stdout, corrupting anything parsing that
   output** — caught locally before it ever reached CI: `make affected-json`'s first
@@ -347,27 +318,22 @@ what's already built:
   affected-images steps now (`build-affected`, `smoke-plan`, `dev-images-plan`) —
   if a fourth one gets added later, reuse `make affected-json`/`make affected`
   with this same BASE logic, don't re-derive a different one.
-- **`make smoke` is now wired into `ci.yml` (`smoke-plan`/`smoke-affected`), but
-  deliberately non-blocking (`continue-on-error: true`) — don't remove that flag
-  without real runs backing it up.** Two things were genuine unknowns when this was
-  written, not just theoretical: whether a GH-hosted `ubuntu-latest` runner (2
-  vCPU/7GB) has enough headroom to run server + 3 nodes + the algorithm container +
-  registry at once, and how long a full cycle actually takes against GH Actions'
-  network (this sandbox's DNS can't reach `ghcr.io/mdw-nl/...` at all, so timing
-  could never be measured here). `smoke-plan` computes the affected-images list as
-  JSON (same `make affected`/`BASE` logic `build-affected` already used, reshaped
-  with `jq` for `strategy.matrix` — `make affected` itself wasn't touched);
-  `smoke-affected` matrixes one job per affected image (parallel, not sequential —
-  a `packages/v6core/` change affects all 6 images, and 6×2-scenario full network
-  cycles back-to-back on one runner would make that PR's CI very slow), each job
-  looping the `healthy` then `faulty` scenario with `make net-reset SCENARIO=faulty`
-  for the switch (not `net-up` — reusing the documented `UNIQUE constraint failed`
-  trap below). Everything pushed here goes to the dev network's own throwaway local
-  registry, never GHCR — no secrets, no `packages: write`, nothing public. If a few
-  real PRs show this is reliable and the `timeout-minutes: 45` budget is realistic,
-  **promotion is just deleting `continue-on-error: true`** (and tightening the
-  timeout) — not a redesign. If it turns out GH-hosted runners don't have enough
-  resources, the fallback is a self-hosted runner, not yet proven necessary.
+- **`smoke-affected` (`ci.yml`) is wired in and promoted to a required check this
+  session** — a GitHub Actions matrix, one job per affected image (same `make
+  affected-json` pattern as `dev-images-plan`), each looping `make smoke` over the
+  `healthy` and `faulty` scenarios in turn (`make net-reset SCENARIO=faulty` for
+  the switch, not `net-up` — reusing the documented `UNIQUE constraint failed`
+  trap below). Everything pushed here goes to the dev network's own throwaway
+  local registry, never GHCR — no secrets, no `packages: write` involved at all.
+  One real design trap, confirmed on a live run, not theoretical: **an empty
+  matrix doesn't skip cleanly** — GitHub Actions fails the whole workflow run with
+  `"Matrix vector 'image' does not contain any values"` rather than running zero
+  job instances, so `smoke-affected`/`dev-images-publish` both need
+  `if: needs.<plan-job>.outputs.images != '[]'` as a load-bearing guard, not a
+  redundant one. Promoted off `continue-on-error: true` after three clean real
+  runs; `timeout-minutes` tightened 45 → 25 based on real timing (~6m18s/image).
+  **All three runs were the same algorithm** (`descriptive_statistics`) — see
+  "Still unimplemented / open" for what that leaves unverified.
 - **The vantage6 UI and algorithm store were removed from this repo entirely this
   session, user-requested.** Previously §9.4 documented three ways to run an
   algorithm (CLI, Python API, vantage6 UI via a self-hosted algorithm store); the
@@ -588,25 +554,19 @@ anything other than the dev network, check these:
 
 ## Still unimplemented / open
 
-- **`smoke-affected` is now a required check, promoted after three real runs — but
-  all three were `descriptive_statistics`.** See "New gotchas". `timeout-minutes:
-  25` is calibrated off one algorithm's timing data (~6m18s, one study per
-  scenario, no iteration loop). The first push that affects a heavier image
-  (`logistic_regression`'s two studies, or any of the iterative GLM/survival
-  algorithms with several polling rounds) is the real test of whether 25 minutes
-  holds up — if it times out, raise the budget, don't assume something's broken.
-- **RESOLVED this session: `dev-images.yml` is fully working end-to-end**, see "New
-  gotchas" above for both fixes involved (repo-level Actions permissions, and the
-  GHCR brand-new-package-creation "denied" issue, resolved by the user manually
-  pushing `descriptive_statistics`'s package once from their own credentials).
-  `continue-on-error: true` removed from `dev-images-publish` accordingly. **Not
-  yet confirmed**: whether every *other* algorithm's package was also manually
-  pre-created, or only `descriptive_statistics`'s (the one tested) — the next push
-  that affects a *different* algorithm for the first time is the real test of
-  that; if it comes back `denied` again, that specific algorithm's package just
-  needs the same one-time manual push `descriptive_statistics` got, not a
-  workflow-file fix. `release.yml` (the tag-triggered, semver, immutable-release
-  counterpart) is a separate, higher-stakes piece not started yet.
+- **Confirm the GHCR package-creation fix covers every algorithm, not just
+  `descriptive_statistics`.** The first push that builds a *different* algorithm's
+  dev image for the first time is the real test — if it comes back `denied`, that
+  specific algorithm's package just needs the same one-time manual push
+  `descriptive_statistics` got (see "New gotchas"), not a workflow-file fix.
+  `release.yml` (the tag-triggered, semver, immutable-release counterpart) is a
+  separate, higher-stakes piece not started yet.
+- **Confirm `smoke-affected`'s `timeout-minutes: 25` holds for a heavier image.**
+  All three promotion runs were `descriptive_statistics` (one study per scenario,
+  no iteration loop) — the first push affecting `logistic_regression` (two
+  studies per scenario) or an iterative GLM/survival algorithm (several polling
+  rounds) is the real test. If it times out, raise the budget; that's new
+  information, not evidence the promotion was premature.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.

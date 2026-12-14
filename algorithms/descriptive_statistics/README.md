@@ -98,3 +98,4 @@ count clears `min_cell_count`, otherwise `{"lower": 0, "upper": min_cell_count}`
   against the real dev network (`healthy` and `faulty` scenarios); both have been run
   manually against a live 4-organization network (3 nodes + 1 node-less) with correct
   participation, aggregation and fault-isolation.
+<!-- temp: re-verify after Actions-permissions fix, will be reverted -->

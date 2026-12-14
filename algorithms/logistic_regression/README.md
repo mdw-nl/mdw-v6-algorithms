@@ -228,3 +228,4 @@ always populated.
   whose `algorithm` is `logistic_regression` against the dev network (`healthy` and
   `faulty` scenarios): `logistic_regression.yaml` (plain IRLS) and
   `logistic_regression_admm.yaml` (`l1_penalty > 0`, exercising the ADMM path).
+<!-- temp: smoke-affected CI trigger (logistic_regression), will be reverted -->

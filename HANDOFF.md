@@ -274,30 +274,32 @@ what's already built:
 
 ## New gotchas (found this session, on top of the ones below)
 
-- **ALL CI/CD is currently broken repo-wide — not a code issue, an org Actions
-  policy setting.** A logistic_regression trigger attempt (commit `e55abc2`) came
-  back `startup_failure` with **zero jobs created**, for both `ci.yml` and
-  `dev-images.yml` identically. The actual error (confirmed via the run page, not
-  guessed): `"The actions actions/checkout@v4 and docker/login-action@v3 are not
-  allowed in mdw-nl/mdw-v6-algorithms because all actions must be from a repository
-  owned by mdw-nl."` The org's "Actions permissions" setting got switched to the
-  restrictive "Allow mdw-nl actions and reusable workflows" option sometime between
-  commit `6441472` (08:47, ran fine) and `e55abc2` (09:23) — most likely while the
-  org owners were reviewing the user's package-publish permission request (see the
-  `dev-images.yml` entry below) and tightened something unrelated. This blocks
-  `actions/checkout` itself, so nothing can run at all, not just `dev-images.yml`'s
-  publish step. **Fix needs an org admin**: either revert "Actions permissions"
-  back to "Allow all actions and reusable workflows", or switch to "Allow mdw-nl,
-  and select non-mdw-nl, actions and reusable workflows" and explicitly allowlist
-  `actions/checkout@v4`, `astral-sh/setup-uv@v4`, and `docker/login-action@v3` (the
-  three third-party actions in use). Don't re-diagnose this as a workflow-file bug
-  if it's still happening — check this setting first.
-- **`smoke-affected`'s first real run confirmed it works** (`descriptive_statistics`,
-  commit `8bc93f1`): build 47s, `healthy` scenario 2m41s, `faulty` scenario 2m42s,
-  total job 6m18s against `timeout-minutes: 45` — a GH-hosted `ubuntu-latest` runner
-  has plenty of headroom and resolves `ghcr.io/mdw-nl/...` fine. One good run isn't
-  "a few runs" yet (the stated bar for removing `continue-on-error`), but it's a
-  strong first signal.
+- **RESOLVED this session: CI/CD was briefly broken repo-wide by a *repo-level*
+  (not org-level) Actions-permissions setting — don't assume "it's the org" if
+  something like this recurs.** A logistic_regression trigger attempt (commit
+  `e55abc2`) came back `startup_failure` with **zero jobs created**, for both
+  `ci.yml` and `dev-images.yml` identically: `"The actions actions/checkout@v4 and
+  docker/login-action@v3 are not allowed in mdw-nl/mdw-v6-algorithms because all
+  actions must be from a repository owned by mdw-nl."` This repo's own Settings →
+  Actions → General → "Actions permissions" had been switched to the restrictive
+  "Allow mdw-nl actions and reusable workflows" option — initially assumed to be an
+  *org*-wide policy change (since it arrived around the same time as the org
+  owners reviewing a package-publish permission request), but the user correctly
+  pointed out `ideal4omop-poc` publishes packages fine in the same org, which rules
+  out an org-wide ceiling being the blocker — Actions permissions is configurable
+  per-repo underneath whatever the org allows, and only *this* repo's setting was
+  restrictive. Fixed by the user switching this repo's own setting (not an org
+  setting, no org admin needed). **If this recurs, check the repo's own Actions
+  permissions first, not the org's**, and compare against a sibling repo that still
+  works. Confirmed fixed by a real green run (`49263484167`/`49263484187`, commit
+  `c90fc500`).
+- **RESOLVED this session: `smoke-affected` and `dev-images-publish` both proven on
+  a real run after the above fix** (`descriptive_statistics`, commit `c90fc500`,
+  runs `49263484167`/`49263484187`) — `continue-on-error: true` removed from
+  `dev-images-publish` as a result. Two separate real-run confirmations for
+  `smoke-affected` now (this one plus the earlier `8bc93f1`); still short of "a few
+  runs" across *different* algorithms before promoting `smoke-affected` itself out
+  of `continue-on-error` — that's still open, see below.
 - **`dev-images.yml` added this session** (`dev-images-plan`/`dev-images-publish`),
   building and pushing each affected image as `ghcr.io/<org>/<repo>/dev/<name>:
   sha-<short-sha>` on every push to `main` — a new `make push-dev IMAGE=<name>
@@ -584,29 +586,18 @@ anything other than the dev network, check these:
   live dev network, for every released image); what's still open is confirming the
   GitHub Actions matrix job is reliable and timely enough to stop being
   `continue-on-error: true`.
-- **`dev-images.yml` is blocked on an org permissions request — don't re-diagnose
-  this from scratch, the cause is already confirmed.** Real run
-  (`49247498051`, commit `6441472`, `descriptive_statistics`): `dev-images-plan`
-  worked, the build succeeded, `docker/login-action` succeeded, every blob layer
-  pushed (`docker push` showed `Pushed` for all 10 layers) -- it only failed at the
-  very last step, committing the manifest that actually creates the package, with
-  `error from registry: denied`. This is the well-known GHCR gotcha where creating
-  a **brand-new** package via `GITHUB_TOKEN` needs an org-level package-creation
-  permission, separate from (and not fixed by) the repo's own Settings → Actions →
-  "Workflow permissions" being Read/write (already confirmed set correctly here --
-  that's not the blocker). The user has asked the `mdw-nl` org owners for
-  package-publish rights; `dev-images-publish` is `continue-on-error: true` in the
-  meantime (added this session) so an unrelated PR touching an algorithm doesn't
-  show a red X for this. **Once the org grants permission:** remove
-  `continue-on-error: true` from `dev-images-publish`, then re-verify with the same
-  throwaway-touch-and-revert trick used for `smoke-affected`/this attempt (one-line
-  change under `algorithms/<name>/`, push, watch the run, revert) -- don't skip the
-  re-verify just because the workflow logic already looked correct once; the thing
-  that was actually unverified (package creation permissions) is exactly what
-  changed. `release.yml` (the tag-triggered, semver, immutable-release counterpart)
-  is a separate, higher-stakes piece not started yet -- it will hit this exact same
-  first-time-package-creation wall for every algorithm's first-ever release, so
-  there's no point starting it before this is resolved.
+- **RESOLVED this session: `dev-images.yml` is fully working end-to-end**, see "New
+  gotchas" above for both fixes involved (repo-level Actions permissions, and the
+  GHCR brand-new-package-creation "denied" issue, resolved by the user manually
+  pushing `descriptive_statistics`'s package once from their own credentials).
+  `continue-on-error: true` removed from `dev-images-publish` accordingly. **Not
+  yet confirmed**: whether every *other* algorithm's package was also manually
+  pre-created, or only `descriptive_statistics`'s (the one tested) — the next push
+  that affects a *different* algorithm for the first time is the real test of
+  that; if it comes back `denied` again, that specific algorithm's package just
+  needs the same one-time manual push `descriptive_statistics` got, not a
+  workflow-file fix. `release.yml` (the tag-triggered, semver, immutable-release
+  counterpart) is a separate, higher-stakes piece not started yet.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.

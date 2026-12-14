@@ -42,14 +42,6 @@ jobs:
     # that doesn't touch algorithms/ or packages/v6core/ must skip this job, not
     # fail the whole run.
     if: needs.dev-images-plan.outputs.images != '[]'
-    # TEMPORARY, remove once org package-creation permissions are sorted (see
-    # HANDOFF.md): the first-ever push to a new ghcr.io/mdw-nl/mdw-v6-algorithms/
-    # dev/<name> package fails with "denied" at the final manifest-write step --
-    # confirmed not a workflow bug (build + all blob layers push fine; repo's own
-    # Workflow permissions are already Read/write). User has asked the org owners
-    # for package-creation rights. continue-on-error here so unrelated pushes that
-    # touch an algorithm don't show a red X for something that isn't a code issue.
-    continue-on-error: true
     permissions:
       contents: read
       packages: write

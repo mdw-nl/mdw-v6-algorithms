@@ -1,4 +1,4 @@
-.PHONY: setup lint test data build push-local net-up net-down net-reset net-status smoke affected
+.PHONY: setup lint test data build push-local push-dev net-up net-down net-reset net-status smoke affected affected-json
 
 IMAGE ?=
 SCENARIO ?= healthy
@@ -35,6 +35,18 @@ build:
 push-local: build
 	bash dev-network/scripts/push_image.sh $(IMAGE) dev
 
+# make push-dev IMAGE=<name> REPO=<org>/<repo> TAG=<tag>  -- build, then push to
+# this repo's GHCR "dev" path (ghcr.io/<org>/<repo>/dev/<name>:<tag>), for testing
+# unreleased versions on a real network. Never used in a published study
+# (AGENTS.md §11.1). dev-images.yml calls this on every push to main with
+# REPO=${{ github.repository }} and TAG=sha-<short-sha>; nothing else should push
+# here.
+push-dev: build
+	@test -n "$(REPO)" || (echo "Usage: make push-dev IMAGE=<name> REPO=<org>/<repo> TAG=<tag>" >&2; exit 1)
+	@test -n "$(TAG)" || (echo "Usage: make push-dev IMAGE=<name> REPO=<org>/<repo> TAG=<tag>" >&2; exit 1)
+	docker tag $(IMAGE):dev ghcr.io/$(REPO)/dev/$(IMAGE):$(TAG)
+	docker push ghcr.io/$(REPO)/dev/$(IMAGE):$(TAG)
+
 net-up:
 	SCENARIO=$(SCENARIO) bash dev-network/scripts/up.sh
 
@@ -65,3 +77,11 @@ affected:
 	else \
 		echo "$$changed" | grep -oE '^algorithms/[^/]+' | sed 's#algorithms/##' | sort -u; \
 	fi
+
+# make affected-json [BASE=<ref>]  -- `make affected`, reshaped as a JSON array for
+# a GitHub Actions `strategy.matrix`. Single source of truth for both
+# smoke-plan/smoke-affected and dev-images-plan/dev-images-publish in ci.yml and
+# dev-images.yml -- add a new matrix-driven consumer here, not a duplicate jq
+# pipeline in another workflow file.
+affected-json:
+	@$(MAKE) --no-print-directory affected BASE="$(BASE)" | jq -R -s -c 'split("\n") | map(select(length > 0))'

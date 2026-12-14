@@ -263,9 +263,11 @@ commands in docs or CI. Add a target instead.
 | `make data` | Regenerate the synthetic datasets with datavalgen |
 | `make build IMAGE=<name>` | Build the image with the version from its metadata |
 | `make push-local IMAGE=<name>` | Build and push to the dev network's registry |
+| `make push-dev IMAGE=<name> REPO=<org>/<repo> TAG=<tag>` | Build and push to GHCR's `dev/<name>` path — what `dev-images.yml` calls on every push to `main` (§11.1) |
 | `make net-up [SCENARIO=...]` / `net-down` / `net-reset` / `net-status` | Manage the dev network |
 | `make smoke IMAGE=<name>` | `push-local`, then run that image's example studies against the dev network and check the result envelopes |
 | `make affected [BASE=<ref>]` | List the images affected by changes since `<ref>` (used by CI, §11.1) |
+| `make affected-json [BASE=<ref>]` | `affected`, reshaped as a JSON array for a GitHub Actions `strategy.matrix` — used by `smoke-plan` and `dev-images-plan` |
 
 CI runs `lint`, `test`, `build` and `smoke` (on the `faulty` scenario as well as
 `healthy`) on every PR.

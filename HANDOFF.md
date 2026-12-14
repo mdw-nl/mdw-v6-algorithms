@@ -274,6 +274,52 @@ what's already built:
 
 ## New gotchas (found this session, on top of the ones below)
 
+- **`smoke-affected`'s first real run confirmed it works** (`descriptive_statistics`,
+  commit `8bc93f1`): build 47s, `healthy` scenario 2m41s, `faulty` scenario 2m42s,
+  total job 6m18s against `timeout-minutes: 45` — a GH-hosted `ubuntu-latest` runner
+  has plenty of headroom and resolves `ghcr.io/mdw-nl/...` fine. One good run isn't
+  "a few runs" yet (the stated bar for removing `continue-on-error`), but it's a
+  strong first signal.
+- **`dev-images.yml` added this session** (`dev-images-plan`/`dev-images-publish`),
+  building and pushing each affected image as `ghcr.io/<org>/<repo>/dev/<name>:
+  sha-<short-sha>` on every push to `main` — a new `make push-dev IMAGE=<name>
+  REPO=<org>/<repo> TAG=<tag>` Makefile target does the actual `docker tag`/`docker
+  push`, same pattern as `push-local`. It's its own workflow file, not a job added
+  to `ci.yml`, specifically so the `packages: write` permission it needs is never
+  exposed to a `pull_request`-triggered run (which `ci.yml` has, including from
+  forks). Unlike `smoke-affected`, there's no live-network step to be unproven
+  about here, so it ships as a normal blocking job, not `continue-on-error` — **but
+  it has never actually been run yet**, so the first real push that touches an
+  algorithm is the actual verification, the same way `8bc93f1` was for
+  `smoke-affected`. OCI image labels (source commit, version, `v6core` version,
+  vantage6 version — AGENTS.md §11's traceability list) were deliberately **not**
+  wired in on this pass; `make build` itself wasn't touched since it's the exact
+  path `smoke-affected` just proved live, and labels are lower-value on a
+  disposable sha-tagged dev image than on a real release — revisit when
+  `release.yml` gets built.
+- **A recursive `make` call inside a Makefile recipe leaks "Entering directory"/
+  "Leaving directory" noise into its stdout, corrupting anything parsing that
+  output** — caught locally before it ever reached CI: `make affected-json`'s first
+  version (`make affected BASE="$(BASE)" | jq ...`) produced
+  `["make[1]: Entering directory ...", "descriptive_statistics", "make[1]: Leaving
+  directory ..."]` instead of `["descriptive_statistics"]`. Fixed with
+  `$(MAKE) --no-print-directory affected BASE="$(BASE)" | jq ...`. If you add
+  another Makefile target that shells out to `make`/`$(MAKE)` recursively and pipes
+  its output somewhere that expects clean data, test it locally first the same
+  way — this class of bug is invisible until you actually look at the captured
+  output, not from reading the recipe.
+- **The `HEAD~1` affected-images base was wrong for a multi-commit push — found
+  while adding `dev-images.yml`, then fixed in `ci.yml` too for consistency.**
+  `build-affected`/`smoke-plan` compute `BASE = github.event.pull_request.base.sha
+  || 'HEAD~1'`. That's correct for a `pull_request` event, but `HEAD~1` only diffs
+  the single most recent commit — on a `push` event with several commits pushed
+  together (like `eeb011b`..`8bc93f1`, three commits in one push), it silently
+  misses everything but the last one. The fix is `github.event.before` (the SHA the
+  branch pointed to before this push), with a fallback to `HEAD~1` only for the
+  all-zeros SHA (a branch's first-ever push). Same fix applied in all three
+  affected-images steps now (`build-affected`, `smoke-plan`, `dev-images-plan`) —
+  if a fourth one gets added later, reuse `make affected-json`/`make affected`
+  with this same BASE logic, don't re-derive a different one.
 - **`make smoke` is now wired into `ci.yml` (`smoke-plan`/`smoke-affected`), but
   deliberately non-blocking (`continue-on-error: true`) — don't remove that flag
   without real runs backing it up.** Two things were genuine unknowns when this was
@@ -520,6 +566,14 @@ anything other than the dev network, check these:
   live dev network, for every released image); what's still open is confirming the
   GitHub Actions matrix job is reliable and timely enough to stop being
   `continue-on-error: true`.
+- `dev-images.yml` has never actually run yet — see "New gotchas". The next push
+  that touches `algorithms/` or `packages/v6core/` is the real verification
+  (`dev-images-plan` emits a valid image list, `dev-images-publish`'s `docker/
+  login-action` + `make push-dev` actually lands a package at
+  `ghcr.io/mdw-nl/mdw-v6-algorithms/dev/<name>:sha-<short-sha>`, and that package's
+  visibility gets manually flipped to public the first time it's created).
+  `release.yml` (the tag-triggered, semver, immutable-release counterpart) is a
+  separate, higher-stakes piece not started yet.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.

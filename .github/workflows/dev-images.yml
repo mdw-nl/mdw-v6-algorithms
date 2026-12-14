@@ -1,0 +1,63 @@
+name: Dev images
+
+# Push to main only, never pull_request -- this needs packages: write to push to
+# GHCR, and a fork-triggered PR run must never get that permission (AGENTS.md
+# §11.1: this is why dev-images.yml is its own workflow file, not another job in
+# ci.yml, which does run on pull_request).
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  dev-images-plan:
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.affected.outputs.images }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Determine affected images (as JSON for the matrix below)
+        id: affected
+        run: |
+          # github.event.before is the correct base for a push event -- see the
+          # identical comment in ci.yml's build-affected/smoke-plan. Falls back to
+          # HEAD~1 for the all-zeros SHA (a branch's first-ever push).
+          BASE="${{ github.event.before }}"
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            BASE="HEAD~1"
+          fi
+          images=$(make affected-json BASE="$BASE")
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+
+  # Builds each affected image and pushes it as ghcr.io/<org>/<repo>/dev/<name>:
+  # sha-<short-sha> -- disposable, for testing unreleased code on a real network,
+  # never referenced by a published study (AGENTS.md §11.1). Unlike
+  # smoke-affected, this has no live-network step to be unproven about, so it's a
+  # normal blocking job, not continue-on-error.
+  dev-images-publish:
+    needs: dev-images-plan
+    # Same empty-matrix trap as smoke-affected (AGENTS.md §15, HANDOFF.md): a push
+    # that doesn't touch algorithms/ or packages/v6core/ must skip this job, not
+    # fail the whole run.
+    if: needs.dev-images-plan.outputs.images != '[]'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.dev-images-plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push dev image
+        run: make push-dev IMAGE=${{ matrix.image }} REPO=${{ github.repository }} TAG=sha-${GITHUB_SHA::7}

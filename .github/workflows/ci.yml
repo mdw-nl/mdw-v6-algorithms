@@ -33,7 +33,19 @@ jobs:
       - name: Determine affected images
         id: affected
         run: |
-          BASE="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
+          # On a push event, github.event.before is the correct base -- HEAD~1 only
+          # diffs the single most recent commit and silently misses earlier ones in
+          # a multi-commit push (confirmed: eeb011b..8bc93f1 was pushed together,
+          # and HEAD~1-based `affected` only ever saw the last commit). Falls back
+          # to HEAD~1 for the all-zeros SHA (a branch's first-ever push).
+          if [ -n "${{ github.event.pull_request.base.sha }}" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+              BASE="HEAD~1"
+            fi
+          fi
           images=$(make affected BASE="$BASE" | tr '\n' ' ')
           echo "images=$images" >> "$GITHUB_OUTPUT"
       - name: Build each affected image
@@ -66,8 +78,16 @@ jobs:
       - name: Determine affected images (as JSON for the matrix below)
         id: affected
         run: |
-          BASE="${{ github.event.pull_request.base.sha || 'HEAD~1' }}"
-          images=$(make affected BASE="$BASE" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          # See build-affected's identical comment above -- same fix, same reason.
+          if [ -n "${{ github.event.pull_request.base.sha }}" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+              BASE="HEAD~1"
+            fi
+          fi
+          images=$(make affected-json BASE="$BASE")
           echo "images=$images" >> "$GITHUB_OUTPUT"
 
   # Non-blocking (continue-on-error) until proven reliable on a real runner -- see

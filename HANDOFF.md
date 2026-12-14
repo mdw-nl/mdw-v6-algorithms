@@ -274,6 +274,24 @@ what's already built:
 
 ## New gotchas (found this session, on top of the ones below)
 
+- **ALL CI/CD is currently broken repo-wide — not a code issue, an org Actions
+  policy setting.** A logistic_regression trigger attempt (commit `e55abc2`) came
+  back `startup_failure` with **zero jobs created**, for both `ci.yml` and
+  `dev-images.yml` identically. The actual error (confirmed via the run page, not
+  guessed): `"The actions actions/checkout@v4 and docker/login-action@v3 are not
+  allowed in mdw-nl/mdw-v6-algorithms because all actions must be from a repository
+  owned by mdw-nl."` The org's "Actions permissions" setting got switched to the
+  restrictive "Allow mdw-nl actions and reusable workflows" option sometime between
+  commit `6441472` (08:47, ran fine) and `e55abc2` (09:23) — most likely while the
+  org owners were reviewing the user's package-publish permission request (see the
+  `dev-images.yml` entry below) and tightened something unrelated. This blocks
+  `actions/checkout` itself, so nothing can run at all, not just `dev-images.yml`'s
+  publish step. **Fix needs an org admin**: either revert "Actions permissions"
+  back to "Allow all actions and reusable workflows", or switch to "Allow mdw-nl,
+  and select non-mdw-nl, actions and reusable workflows" and explicitly allowlist
+  `actions/checkout@v4`, `astral-sh/setup-uv@v4`, and `docker/login-action@v3` (the
+  three third-party actions in use). Don't re-diagnose this as a workflow-file bug
+  if it's still happening — check this setting first.
 - **`smoke-affected`'s first real run confirmed it works** (`descriptive_statistics`,
   commit `8bc93f1`): build 47s, `healthy` scenario 2m41s, `faulty` scenario 2m42s,
   total job 6m18s against `timeout-minutes: 45` — a GH-hosted `ubuntu-latest` runner

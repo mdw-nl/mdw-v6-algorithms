@@ -75,6 +75,11 @@ jobs:
   # timeout-minutes) once a few PRs confirm it.
   smoke-affected:
     needs: smoke-plan
+    # An empty matrix doesn't skip cleanly -- GitHub Actions fails the whole run with
+    # "Matrix vector 'image' does not contain any values" (confirmed on a real run:
+    # https://github.com/mdw-nl/mdw-v6-algorithms/actions/runs/49243512563). This `if`
+    # guard is load-bearing, not redundant with matrix's own empty-array handling.
+    if: needs.smoke-plan.outputs.images != '[]'
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 45

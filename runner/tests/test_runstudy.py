@@ -174,6 +174,18 @@ def test_setup_encryption_uses_real_key_when_file_exists(tmp_path):
     assert client.encryption_key_path == str(key_path)
 
 
+def test_run_pads_task_input_to_dodge_the_server_encryption_check_bug(study_file, tmp_path):
+    # Regression test for the vantage6 server bug in AGENTS.md "Known upstream bugs"
+    # (§7.5): the server 500s when the serialized input length is a multiple of 3.
+    with patch("v6run.runstudy.Client", _FakeVantage6Client) as fake_cls:
+        run(str(study_file), out_dir=str(tmp_path / "out"))
+
+    client = fake_cls.instances[-1]
+    input_ = client.task.created_with["input_"]
+    assert input_["method"] == "central"
+    assert len(json.dumps(input_).encode("utf-8")) % 3 != 0
+
+
 def test_run_uses_profile_database_label(study_file, tmp_path, monkeypatch):
     monkeypatch.setenv("V6RUN_DEV_DATABASE_LABEL", "dataset_custom")
     with patch("v6run.runstudy.Client", _FakeVantage6Client) as fake_cls:

@@ -352,6 +352,47 @@ It must:
   raises (the legacy `average` raised `ValueError`, while the others returned
   `{"error": ...}`).
 
+### 7.5 Known upstream bugs
+
+Real vantage6 bugs, confirmed against our own real network, that this repo works
+around in its own code rather than waiting on upstream. Each entry says how to remove
+the workaround once the bug is fixed upstream.
+
+- **Node proxy's single-result endpoint 500s.** `client.result.get(result_id)` 500s
+  against a real vantage6 4.14.0-rc8 node (`proxy_results() got an unexpected keyword
+  argument 'id'`, a route/view mismatch inside the node's local proxy server). Worked
+  around by never calling it: `v6core.orchestration` uses `client.result.from_task()`
+  (the listing endpoint) instead, matching envelopes to organizations by the
+  envelope's own `organization_id` field. See the module docstring of
+  `v6core/orchestration.py` for the full detail. No known fix version yet; revisit if
+  a newer node image is adopted.
+- **Server 500s on task creation when the encrypted input's length is a multiple of
+  3.** vantage6 server 4.2.0 through 4.16.0 (and current `main`, in
+  `task_post_base.py`) checks whether task input is encrypted in
+  `_check_input_encryption` (`vantage6/server/resource/task.py`) by running a single
+  `base64.b64decode()` over the whole `b64(org key)$b64(IV)$b64(AES-CTR ciphertext)`
+  string. Python's lenient decoder tolerates the `$` separators and the padding in the
+  middle, so with our 4096-bit organization keys the overall base64 character count is
+  invalid *exactly* when the ciphertext length is a multiple of 3. AES-CTR preserves
+  length, so that's exactly when `len(json.dumps(input_).encode())` is a multiple of
+  3. The resulting `binascii.Error` isn't caught server-side (only
+  `UnicodeDecodeError` is), so the request 500s with "An unexpected error occurred on
+  the server!". This only hits encrypted collaborations with no blob store configured
+  -- our setup. Confirmed on our real network: `average` with column `"weight"`
+  (79-byte input) works; the same task with `"charlson_ci"` (84 bytes) 500s.
+  - **Workaround:** every task creation call (both in `v6core.orchestration.fan_out`
+    and in `runner/v6run/runstudy.py`) builds its input through
+    `v6core.task_input.build_task_input`, which pads a top-level `_pad` key until the
+    serialized length is no longer a multiple of 3. `_pad` is a sibling of `method`/
+    `kwargs`, never inside `kwargs` -- `wrap_algorithm` (vantage6-algorithm-tools
+    4.14.0, `wrap.py`) only reads `method`/`args`/`kwargs` and ignores it there, while
+    our param models' `extra="forbid"` (§9.1) would reject it if it leaked into
+    `kwargs`.
+  - **Remove this workaround** once the server is patched to catch `binascii.Error` in
+    `_check_input_encryption` (or to reject/accept more strictly instead of a bare
+    500) -- at that point `build_task_input` and its call sites can go back to a plain
+    `{"method": ..., "kwargs": ...}` dict.
+
 ---
 
 ## 8. Privacy: nothing traceable to an individual

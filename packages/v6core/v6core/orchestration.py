@@ -24,6 +24,7 @@ from typing import Any, cast
 from vantage6.common.task_status import TaskStatus, has_task_failed, has_task_finished
 
 from v6core._typing import AnyAlgorithmClient
+from v6core.task_input import build_task_input
 
 POLL_INTERVAL_S = 2.0
 
@@ -68,29 +69,34 @@ def fan_out(
     if per_org_kwargs:
         for org_id in organizations:
             merged = {**kwargs, **per_org_kwargs.get(org_id, {})}
-            try:
-                task = client.task.create(
-                    input_={"method": method, "kwargs": merged},
-                    organizations=[org_id],
-                    name=name,
-                    description=description,
-                )
-                task_id_by_org[org_id] = _task_id(task)
-            except Exception as exc:
-                outcomes[org_id] = Outcome(status="error", reason=f"Could not create subtask: {exc}")
-    else:
-        try:
-            task = client.task.create(
-                input_={"method": method, "kwargs": kwargs},
-                organizations=list(organizations),
+            # build_task_input, not a bare {"method", "kwargs"} dict: works around a
+            # vantage6 server bug that 500s on certain input lengths -- see AGENTS.md
+            # "Known upstream bugs" (§7.5).
+            task_id, reason = _create_subtask(
+                client,
+                input_=build_task_input(method, merged),
+                organizations=[org_id],
                 name=name,
                 description=description,
             )
-            for org_id in organizations:
-                task_id_by_org[org_id] = _task_id(task)
-        except Exception as exc:
-            for org_id in organizations:
-                outcomes[org_id] = Outcome(status="error", reason=f"Could not create subtask: {exc}")
+            if reason is not None:
+                outcomes[org_id] = Outcome(status="error", reason=reason)
+            else:
+                task_id_by_org[org_id] = cast(int, task_id)
+    else:
+        # See the comment on the per_org_kwargs branch above.
+        task_id, reason = _create_subtask(
+            client,
+            input_=build_task_input(method, kwargs),
+            organizations=list(organizations),
+            name=name,
+            description=description,
+        )
+        for org_id in organizations:
+            if reason is not None:
+                outcomes[org_id] = Outcome(status="error", reason=reason)
+            else:
+                task_id_by_org[org_id] = cast(int, task_id)
 
     # Tracked per *organization*, not per task: when kwargs are shared, several
     # organizations' runs live under the same task id (AGENTS.md §7.2), and one
@@ -129,11 +135,44 @@ def fan_out(
     return outcomes
 
 
-def _task_id(task: dict | int) -> int:
+def _create_subtask(
+    client: AnyAlgorithmClient,
+    *,
+    input_: dict,
+    organizations: list[int],
+    name: str,
+    description: str,
+) -> tuple[int | None, str | None]:
+    """Create one subtask, returning `(task_id, None)` or `(None, reason)`.
+
+    Never raises: both a client-side exception (network, auth, ...) and a server-side
+    rejection become a `reason` string instead.
+
+    `client.task.create()` itself never raises on a non-2xx response -- it returns the
+    server's JSON body as-is (`vantage6.common.client.client_base.ClientBase.request`
+    logs the error and returns e.g. `{"msg": "..."}` rather than raising). A server
+    rejection -- including the 500 from AGENTS.md "Known upstream bugs" (§7.5) --
+    therefore shows up here as a dict with no "id" key, not as an exception. Surfacing
+    the server's own message (when there is one) keeps this from being mistaken for a
+    node or data failure, which is what a bare `KeyError: 'id'` from indexing the
+    missing key would otherwise look like.
+    """
+    try:
+        task = client.task.create(
+            input_=input_, organizations=organizations, name=name, description=description
+        )
+    except Exception as exc:
+        return None, f"Could not create subtask: {exc}"
+
     # `MockAlgorithmClient.Task.create` is annotated `-> int` upstream even though it
-    # returns the same dict shape as the real client (see v6core._typing); this only
-    # narrows the static type back to what both clients actually return at runtime.
-    return cast(dict, task)["id"]
+    # returns the same dict shape as the real client (see v6core._typing); `isinstance`
+    # here (rather than a bare cast) is also what lets a non-dict error response be
+    # told apart from a successfully created task.
+    if not isinstance(task, dict) or "id" not in task:
+        message = task.get("msg") if isinstance(task, dict) else None
+        return None, "Server rejected the subtask" + (f": {message}" if message else "")
+
+    return task["id"], None
 
 
 def _organization_id_of(run: dict) -> int | None:

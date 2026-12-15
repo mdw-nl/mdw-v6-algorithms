@@ -1,3 +1,5 @@
+import json
+
 from v6core.orchestration import fan_out
 
 
@@ -166,3 +168,81 @@ def test_fan_out_task_creation_failure_is_an_error():
     assert outcomes[1].status == "error"
     assert outcomes[1].reason is not None
     assert "Could not create subtask" in outcomes[1].reason
+
+
+def test_fan_out_pads_shared_kwargs_task_input():
+    # Regression test for the vantage6 server bug in AGENTS.md "Known upstream bugs"
+    # (§7.5): the server 500s when the serialized input length is a multiple of 3.
+    client = _FakeClient(
+        runs_by_task={1: [_run(1, "completed", 10)]},
+        envelopes_by_task={1: [_envelope(1)]},
+    )
+
+    fan_out(client, method="m", organizations=[1], kwargs={"a": 1}, timeout_s=5)
+
+    input_ = client.task.created[0]["input_"]
+    assert input_["method"] == "m"
+    assert input_["kwargs"] == {"a": 1}
+    assert len(json.dumps(input_).encode("utf-8")) % 3 != 0
+
+
+def test_fan_out_pads_per_org_kwargs_task_input():
+    client = _FakeClient(
+        runs_by_task={1: [_run(1, "completed", 10)], 2: [_run(2, "completed", 20)]},
+        envelopes_by_task={1: [_envelope(1)], 2: [_envelope(2)]},
+    )
+
+    fan_out(
+        client,
+        method="m",
+        organizations=[1, 2],
+        per_org_kwargs={1: {"u": "a"}, 2: {"u": "b"}},
+        timeout_s=5,
+    )
+
+    for created in client.task.created:
+        input_ = created["input_"]
+        assert len(json.dumps(input_).encode("utf-8")) % 3 != 0
+
+
+class _FakeRejectingTaskClient:
+    """Mirrors the real client: `task.create()` never raises on a non-2xx response,
+    it returns the server's JSON body as-is (see v6core.orchestration._create_subtask's
+    docstring)."""
+
+    def __init__(self, message: str | None):
+        self.created: list[dict] = []
+        self._message = message
+
+    def create(self, input_: dict, organizations: list[int], name: str = "subtask", description=None) -> dict:
+        self.created.append({"input_": input_, "organizations": list(organizations)})
+        return {"msg": self._message} if self._message else {}
+
+    def get(self, task_id: int) -> dict:
+        raise AssertionError("not used in these tests")
+
+
+class _FakeRejectingClient:
+    def __init__(self, message: str | None):
+        self.task = _FakeRejectingTaskClient(message=message)
+        self.run = _FakeRunClient({})
+        self.result = _FakeResultClient({})
+        self.organization_id = 0
+
+
+def test_fan_out_server_rejection_reason_includes_server_message():
+    client = _FakeRejectingClient(message="An unexpected error occurred on the server!")
+
+    outcomes = fan_out(client, method="m", organizations=[1], timeout_s=5)
+
+    assert outcomes[1].status == "error"
+    assert outcomes[1].reason == "Server rejected the subtask: An unexpected error occurred on the server!"
+
+
+def test_fan_out_server_rejection_without_message_is_still_clear():
+    client = _FakeRejectingClient(message=None)
+
+    outcomes = fan_out(client, method="m", organizations=[1], timeout_s=5)
+
+    assert outcomes[1].status == "error"
+    assert outcomes[1].reason == "Server rejected the subtask"

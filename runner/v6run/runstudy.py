@@ -15,6 +15,7 @@ from typing import Any, Protocol, cast
 from vantage6.client import Client
 from vantage6.common.task_status import TaskStatus, has_task_finished
 
+from v6core.task_input import build_task_input
 from v6run.profiles import resolve_profile
 from v6run.reporting import print_summary, write_summary_md
 from v6run.study import Study
@@ -143,13 +144,16 @@ def run(
     except ValueError as exc:
         raise RunnerError(str(exc)) from exc
 
+    # build_task_input, not a bare {"method", "kwargs"} dict: works around a vantage6
+    # server bug that 500s on certain input lengths -- see AGENTS.md "Known upstream
+    # bugs" (§7.5).
     task = client.task.create(
         collaboration=collaboration_id,
         organizations=[initiating_org_id],
         name=f"{study.algorithm} ({study.version})",
         description=f"v6run study: {study_path}",
         image=image,
-        input_={"method": "central", "kwargs": kwargs},
+        input_=build_task_input("central", kwargs),
         databases=[{"label": profile.database_label}],
     )
     task_id = task["id"]

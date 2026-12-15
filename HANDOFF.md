@@ -562,6 +562,13 @@ anything other than the dev network, check these:
   class of bug; make sure any new per-category statistic has an equivalent canary.
 - **`to_jsonsafe()` must check `value is pd.NA or value is pd.NaT` before
   `np.isscalar`/`pd.isna`** — the wrong order lets `pd.NA` slip through unconverted.
+- **Server 500s on task creation whenever the encrypted input's length is a multiple
+  of 3** — a real upstream bug (vantage6 server 4.2.0–4.16.0 and current `main`),
+  confirmed on our real network (`average` works with a 79-byte input, 500s with an
+  84-byte one). Every task-creation call site now builds its input through
+  `v6core.task_input.build_task_input` instead of a bare `{"method", "kwargs"}` dict —
+  see AGENTS.md §7.5 for the root cause and exactly how/when to remove the workaround.
+  Don't hand-roll a new `task.create()` call site without it.
 - **Superseded this session, no longer a trap:** the algorithm store used to not run
   in the dev network because MDW's `ghcr.io` mirror has no `algorithm-store` image and
   `harbor2.vantage6.ai` is unreachable from this sandbox (DNS failure). That's moot

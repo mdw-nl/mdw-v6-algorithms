@@ -1,0 +1,157 @@
+name: Release
+
+# Manual only, by design (HANDOFF.md "current phase"): a researcher-facing semver
+# release is a deliberate act, not something that should follow automatically from
+# an ordinary push to main. `version` becomes the one repo-wide tag `v<version>` --
+# the runner, v6core and every algorithm whose own `pyproject.toml` version changed
+# since the last release go out together under it (AGENTS.md §11.1: one repo tag,
+# not separate per-image/runner/v6core tags).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version, without the leading 'v' (e.g. 1.0.0)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate-version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # need every tag, to check the requested one doesn't already exist
+      - id: tag
+        run: |
+          VERSION="${{ github.event.inputs.version }}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$VERSION' is not a plain semver (expected X.Y.Z, no leading 'v')."
+            exit 1
+          fi
+          TAG="v$VERSION"
+          if git rev-parse --verify "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag '$TAG' already exists -- semver tags are immutable, bump the version."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  release-plan:
+    needs: validate-version
+    runs-on: ubuntu-latest
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        run: |
+          images=$(make release-plan)
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+          if [ "$images" = "[]" ]; then
+            echo "::error::No algorithm's version has changed since the last release -- nothing to release. Bump at least one algorithms/*/pyproject.toml version first."
+            exit 1
+          fi
+
+  lint-and-test:
+    needs: release-plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.13"
+      - run: make setup
+      - run: make data
+      - run: make lint
+      - run: make test
+
+  # Builds each affected image locally and smoke-tests it against the dev network,
+  # exactly like ci.yml's smoke-affected -- then discarded. `publish` below rebuilds
+  # for real afterwards (not reused): release runs are infrequent, and keeping this
+  # job's image entirely disposable and local is simpler than passing a built image
+  # between jobs.
+  smoke:
+    needs: release-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.release-plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.13"
+      - run: make setup
+      - name: Build (fail fast before paying the network cost)
+        run: make build IMAGE=${{ matrix.image }}
+      - name: Smoke test -- healthy scenario
+        run: |
+          make net-up SCENARIO=healthy
+          make smoke IMAGE=${{ matrix.image }}
+          make net-down
+      - name: Smoke test -- faulty scenario
+        run: |
+          make net-reset SCENARIO=faulty
+          make smoke IMAGE=${{ matrix.image }}
+          make net-down
+
+  publish:
+    needs: [validate-version, release-plan, lint-and-test, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.13"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build, push (refusing to overwrite an existing tag), and write images.lock
+        run: make release REPO=${{ github.repository }} TAG=${{ needs.validate-version.outputs.tag }}
+      - name: Check every newly-released image can be pulled anonymously
+        run: |
+          # docker/login-action above logged in as github-actions -- log out first so
+          # this genuinely tests an anonymous pull, not an authenticated one
+          # (AGENTS.md §11.1: images must be public, with no credentials needed).
+          docker logout ghcr.io
+          python3 release/build_images_lock.py verify-public \
+            --repository ghcr.io/${{ github.repository }} \
+            --images '${{ needs.release-plan.outputs.images }}'
+      - name: Commit images.lock
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add runner/v6run/images.lock
+          git commit -m "Release ${{ needs.validate-version.outputs.tag }}: update images.lock"
+          git push origin HEAD:main
+      - name: Tag the commit images.lock was just pushed on
+        run: |
+          git tag -a "${{ needs.validate-version.outputs.tag }}" -m "Release ${{ needs.validate-version.outputs.tag }}"
+          git push origin "${{ needs.validate-version.outputs.tag }}"
+      - name: Create the GitHub release (draft first, then publish)
+        # Draft first, then publish: once a release is published, GitHub's immutable
+        # releases setting (if enabled -- it should be, see AGENTS.md §11) locks its
+        # tag/target/assets, and an asset upload after that point is rejected.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ needs.validate-version.outputs.tag }}" \
+            --draft \
+            --title "${{ needs.validate-version.outputs.tag }}" \
+            --notes "Images released this version: ${{ needs.release-plan.outputs.images }}. See each image's own CHANGELOG.md for what changed." \
+            runner/v6run/images.lock
+          gh release edit "${{ needs.validate-version.outputs.tag }}" --draft=false

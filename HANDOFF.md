@@ -331,25 +331,50 @@ below.
      `git`/`gh` throughout).
    - **Second real run: `validate-version`/`release-plan`/`lint-and-test`/all six
      `smoke` jobs all passed live. `publish` failed at the first `docker push`**
-     (`ghcr.io/mdw-nl/mdw-v6-algorithms/cox_regression:0.1.0` -- the alphabetically
-     first algorithm, consistent with this being the very first push to this
-     specific GHCR package path ever). **The real registry error is still unknown**
-     -- `build_and_push` used `subprocess.run(..., check=True, capture_output=True)`
-     for the push, and `CalledProcessError`'s default traceback shows only the exit
-     code, not the captured stdout/stderr that would have had the actual reason.
-     **Fixed**: no longer `check=True`; the function now checks the return code
-     itself and raises with both streams included. **Not yet confirmed, but the
-     strong prior from this repo's own history (same symptom, same first-push-ever
-     shape): this is likely the same "brand-new GHCR package" 403**
-     `dev-images.yml`'s `dev/<name>` packages hit, needing a one-time manual
-     authenticated push to create the package before `GITHUB_TOKEN` can push to it.
-     If so, each of the six real (non-`dev/`) packages likely needs that same
-     one-time bootstrap before a release can succeed -- check which ones already
-     exist (if any) before assuming all six need it. **Re-run `workflow_dispatch`
-     with the same `0.0.1-test` after this fix lands on `main`** -- this time the
-     actual registry error will be visible in the log, confirming or ruling out the
-     403 theory. `release-plan`/`lint-and-test`/`smoke` have now all been verified
-     live; only `publish` past the first `docker push` remains unexercised.
+     (`ghcr.io/mdw-nl/mdw-v6-algorithms/cox_regression:0.1.0`). **The real registry
+     error was still unknown** -- `build_and_push` used
+     `subprocess.run(..., check=True, capture_output=True)` for the push, and
+     `CalledProcessError`'s default traceback shows only the exit code, not the
+     captured stdout/stderr that would have had the actual reason. **Fixed**: no
+     longer `check=True`; the function checks the return code itself and raises
+     with both streams included.
+   - **Third real run, with that fix: the real error was finally visible, and it
+     disproved the "brand-new GHCR package" theory.** `cox_regression`,
+     `descriptive_statistics`, `kaplan_meier` and `linear_regression` all pushed
+     successfully this time (including `cox_regression`, the one that failed last
+     time -- so it was never a permanent per-package block). Only
+     `logistic_regression` failed, with `error from registry: denied` **after
+     several layers had already uploaded successfully** -- a different shape than a
+     plain "package doesn't exist yet" 403, more consistent with a transient
+     registry-side issue (e.g. throttling across several pushes in a row within one
+     job) than a permanent one. Root cause still not fully confirmed; `poisson_regression`
+     was never reached (script stops at the first failure).
+     - **A second, more serious bug surfaced by this exact failure pattern: partial
+       success within one run leaves the registry and `images.lock` out of sync,
+       and the *next* run would deadlock on it.** Because the crash happens before
+       `images.lock` can be written, a retry starts from an empty previous lock and
+       tries to rebuild all six images again -- including the four that, as of the
+       retry, now genuinely exist on the registry. The original "refuse if the tag
+       already exists" immutability check would then refuse those four too,
+       permanently, since `images.lock` never gets a chance to record them as done.
+       **Fixed**: `build_and_push` now *adopts* an already-published tag (reads its
+       existing digest via `docker buildx imagetools inspect`, prints a warning,
+       does not rebuild or push) instead of refusing outright -- still never
+       overwrites a tag either way, but now a retry after a partial failure can
+       resume instead of deadlocking.
+     - **Also added**: a short retry-with-backoff (3 attempts, 10s apart) around
+       `docker push` itself, in case the `logistic_regression` failure really was
+       transient/rate-limiting -- a reasonable mitigation given the evidence, not a
+       confirmed fix for a known root cause.
+   - **Re-run `workflow_dispatch` with the same `0.0.1-test` after these fixes land
+     on `main`.** `release-plan`/`lint-and-test`/`smoke` have now all been verified
+     live, repeatedly; `publish` has gotten further each time (1 → 2 → 4 of 6
+     images) but has not yet completed a full run. If `logistic_regression` (or
+     `poisson_regression`, never yet attempted) fails again with the same "denied
+     after some layers pushed" shape even after the retry logic, that's new
+     evidence this isn't transient and needs further investigation (e.g. whether
+     GHCR is throttling many pushes from one workflow run/token in quick
+     succession) -- don't assume it's fixed just because the retry logic landed.
    - **Trigger: manual `workflow_dispatch` with a `version` input, not a push-based
      auto-trigger.** Decided this session, a simplification from the original plan
      above -- auto-triggering off "a version bump merged to main" needs a
@@ -784,6 +809,27 @@ what's already built:
   visible from the repo's current state.
 
 ## New gotchas (found this session, on top of the ones below)
+
+- **Smoke testing is now split per example study, not per algorithm, in both
+  `ci.yml` and `release.yml`.** `logistic_regression`'s smoke job used to run
+  *both* its example studies (IRLS, then ADMM) sequentially inside one matrix job
+  -- measured at ~20m vs ~6m for a single-study image, because ADMM alone needs
+  tens-to-hundreds of convergence rounds, each a real vantage6 task round-trip.
+  New `dev-network/scripts/studies_matrix.py` (stdlib-only, regex-reads each
+  example study's `algorithm:` field rather than using a YAML parser, so it stays
+  usable in a fast "plan" job with nothing installed yet) expands a JSON array of
+  algorithm names into one `{"image", "study"}` entry per matching example study;
+  `make studies-json IMAGES='[...]'` wraps it. Both workflows' smoke matrices now
+  use `matrix.include: ${{ fromJSON(...outputs.studies) }}` instead of a plain
+  per-algorithm array, and `make smoke IMAGE=<name> [STUDY=<path>]` /
+  `dev-network/scripts/smoke.py <algorithm> [study-path]` both grew an optional
+  second argument to run just one study (omit it for the original "every matching
+  study" behaviour a developer's `make smoke IMAGE=<name>` still wants). Verified
+  live: `make smoke IMAGE=logistic_regression
+  STUDY=examples/studies/logistic_regression_admm.yaml` against the dev network
+  ran only the ADMM study, not both. Tradeoff: this rebuilds+pushes the same
+  algorithm's dev image once per extra study inside a job (cheap, no behaviour
+  risk) in exchange for running them on separate runners.
 
 - **Actions permissions were briefly broken repo-wide this session by a
   *repo-level* (not org-level) GitHub setting — fixed, but worth remembering the

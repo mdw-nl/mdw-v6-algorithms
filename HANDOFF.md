@@ -252,20 +252,24 @@ Each is its own PR. Keep `make lint` and `make test` green, and add tests for ev
 new runner behaviour. The runner has no algorithm logic, so a fake client is enough
 for most tests.
 
-**Items 0-4, 6 and 7 done this session (2026-12-17), verified with `make lint`/`make
+**Items 0-7 done this session (2026-12-17), verified with `make lint`/`make
 test` equivalents (`ruff format --check`, `ruff check`, `ty check`, `pytest` -- all
 run from a `UV_PROJECT_ENVIRONMENT` pointed outside the repo, not `.venv`, to avoid
 the shared-sandbox `.venv` trap below -- see "New gotchas" for a real slip-up this
-same session, caught immediately). 478 tests pass (up from 371). Committed as a
+same session, caught immediately). 495 tests pass (up from 371). Committed as a
 sequence of small, independently-revertable commits, each kept green.** Item 4
 (`release.yml` + `images.lock`) went all the way to a real, successful release:
 `v0.0.1-test` is a published GitHub release with `images.lock` attached, a real git
 tag, and a commit on `main` -- all six images are on GHCR with verified-anonymous-
 pullable real digests. It took four real `workflow_dispatch` runs to get there, each
 one surfacing and fixing a genuine bug (see item 4's own notes for the full story).
-Still open: item 5 (wire `images.lock` into the runner) and item 8 (the first *real*
-release, as opposed to this throwaway `-test` one) -- see "Still unimplemented /
-open" below. Also did an unplanned but requested CI improvement: smoke testing now
+Item 5 (wire `images.lock` into the runner) is also done and verified as deep as
+possible without a second real release: a study with no `image:` override resolved
+to the real `v0.0.1-test` digest and actually ran against the live dev network, its
+nodes pulling the real public GHCR image over the internet for the first time.
+Only item 8 remains -- the first *real* release, as opposed to this throwaway
+`-test` one, explicitly scoped to the user, not an agent (see "Still unimplemented /
+open" below). Also did an unplanned but requested CI improvement: smoke testing now
 splits per example study, not per algorithm (see "New gotchas").
 
 0. ~~Update AGENTS.md~~ **Done.** §9.4/§9.5/§11/§11.1 now describe uv-only install,
@@ -455,11 +459,50 @@ splits per example study, not per algorithm (see "New gotchas").
      (`runstudy.py`'s `f"{study.algorithm}:{study.version}"` image reference, no
      registry prefix) is runner-side code, moved to item 5 below where it belongs --
      this item only had to produce `images.lock`, not consume it.
-5. **Use `images.lock` in the runner**: digest-pinned task creation (including
-   fixing the current image-reference fallback in `runner/v6run/runstudy.py` --
-   `f"{study.algorithm}:{study.version}"` has no registry prefix and would make a
-   real node try to pull from Docker Hub), the version-mismatch message, the
-   newer-release notice, run details in the results ("do" 4–7), and `v6run list`.
+5. ~~**Use `images.lock` in the runner**~~ **Done, and verified against the real
+   release, not just a fake lock -- the deepest check this session did.** New
+   `v6run/images_lock.py`: `load_images_lock()` reads the bundled package-data
+   file via `importlib.resources` (confirmed live: a real `uv tool install` from
+   the `v0.0.1-test` tag has `images.lock` at `site-packages/v6run/images.lock`
+   with zero extra packaging config -- `hatchling` just includes every file under
+   `packages = ["v6run"]`, not only `.py`); `resolve_image_reference()` builds the
+   exact `ghcr.io/.../<name>@sha256:<digest>` reference or raises a clear
+   `ImagesLockError` on an unknown algorithm or version mismatch;
+   `check_for_newer_release()` is a best-effort (never-raising, 2s-timeout) check
+   against GitHub's public releases API, printed as a one-line notice after a
+   successful run, never blocking one.
+   - `runstudy.py`'s old fallback (`f"{study.algorithm}:{study.version}"`, no
+     registry prefix, would have made a real node try to pull from Docker Hub) is
+     gone: no `image:` override now resolves through `images_lock`, refusing
+     with `RunnerError` if no lock is bundled at all (dev/workspace install) or
+     the study's version isn't the one in it. An `image:` override still works
+     exactly as before, now with a printed "unreleased image override" warning
+     (HANDOFF "do" 4's loud-warning ask).
+   - **Found and fixed a real, pre-existing bug along the way**: `params.json`
+     was writing `study.params` (raw, pre-merge), not the resolved kwargs that
+     actually got sent to the node -- the two differ whenever a study sets the
+     top-level `organizations` field (AGENTS.md §9.5), so a reproducibility file
+     could silently omit the one field that changed what was actually run. Now
+     writes the resolved kwargs (`study.effective_params()`).
+   - New `run_info.json` (alongside `result.json`/`params.json`/`summary.md`):
+     runner version (from the bundled lock's `repo_tag`), the resolved image
+     reference, `study_format`, the profile name (never login details), and the
+     vantage6 server version (`client.util.get_server_version()` -- confirmed a
+     real, working vantage6-client API, not guessed).
+   - `v6run list` reads the bundled lock and prints every algorithm's version +
+     digest, sorted by name; a clear message (not a stub) when none is bundled.
+   - **Verified live, as deep as this gets without a second real release:** a
+     study with no `image:` override, naming `descriptive_statistics` version
+     `0.1.0`, resolved to the exact real digest from the `v0.0.1-test` release's
+     `images.lock`, and a real task created with that reference actually ran
+     against the live dev network -- the dev nodes pulled the real, public GHCR
+     image over the internet for the first time (not the local dev registry),
+     and it completed (`PARTIAL`, `delta` timing out as designed, same as every
+     other smoke run). `run_info.json`'s contents were inspected directly and
+     matched expectations exactly (real runner version, real digest-pinned
+     image, real server version). `v6run list` against the real installed
+     `v0.0.1-test` tag (not the dev workspace) printed all six algorithms with
+     real digests.
 6. ~~**`v6run new`**~~ **Done** ("do" 12; `study_format`, "do" 13, was already done as
    part of item 2). New `v6run/new_cmd.py`: reads the algorithm's own params model
    (`v6run.discovery.find_params_model` -- the same one `validate` uses, so there's no
@@ -1195,8 +1238,9 @@ The underlying lessons stay true.)
   the same way (or GHCR's behaviour around this has changed since); don't assume
   a fresh `dev/<name>` package will skip the bootstrap step just because the
   release path didn't need it.
-- **Researcher-facing runner work** (profile file, keychain, key-mismatch guard,
-  `images.lock`, `v6run new`/`list`, README rewrite): see "Current phase" at the top.
+- ~~Researcher-facing runner work~~ **Done** (profile file, keychain, key-mismatch
+  guard, `images.lock`, `v6run new`/`list`, README rewrite) -- see "Current phase"
+  at the top for the full story. Only item 8 (the first real release) remains.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.

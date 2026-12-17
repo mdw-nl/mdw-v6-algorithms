@@ -1,0 +1,31 @@
+{
+  "commit": "19f66555f18da663ea96d0587c33645a347ff9b5",
+  "format": 1,
+  "images": {
+    "cox_regression": {
+      "digest": "sha256:3a1fdc9460ba84af224f5d4a98189a3cba93c17fed1040be94457d3d94806042",
+      "version": "0.1.0"
+    },
+    "descriptive_statistics": {
+      "digest": "sha256:298585bde4e5d33c9cca865a8b2224ebbb67ac6bebe2fc8addbab156ebf7e342",
+      "version": "0.1.0"
+    },
+    "kaplan_meier": {
+      "digest": "sha256:b44eaf071e38be47c5780abe2625b49273b9cb9f559126f2d99072daa4e48c8d",
+      "version": "0.1.0"
+    },
+    "linear_regression": {
+      "digest": "sha256:bb48b825c43c10633d2e32210c6713d26c8233fbe2a697a78499b2ef683b5095",
+      "version": "0.1.0"
+    },
+    "logistic_regression": {
+      "digest": "sha256:7fc9de7487b41d0ebc60947c28ebc6f32fbd24fd0708f61fabaf558ac4cafce7",
+      "version": "0.2.0"
+    },
+    "poisson_regression": {
+      "digest": "sha256:cee28d060a8cecf63bd1289dd90011722a3835430658f446296f14749409e8ed",
+      "version": "0.1.1"
+    }
+  },
+  "repo_tag": "v0.0.1-test"
+}

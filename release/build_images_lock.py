@@ -4,8 +4,9 @@ everything else, and (re)write `runner/v6run/images.lock` (AGENTS.md §11.1,
 HANDOFF.md "current phase" work item 4).
 
 Only ever invoked by `release.yml` (via `make release`), never by a developer --
-semver tags are immutable, so pushing one from a laptop is exactly the mistake this
-script's `remote_tag_exists` check exists to catch before it can happen.
+semver tags are immutable, so this never pushes over one that already exists
+(`remote_tag_exists`); it adopts its existing digest instead, which also makes a
+release resumable after a partial failure (see `build_and_push`'s docstring).
 
 Deliberately stdlib-only (no third-party imports): this has to run before anything
 in the workspace is necessarily installed, and its own logic (reading a few
@@ -25,8 +26,12 @@ import json
 import re
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
+
+PUSH_RETRY_ATTEMPTS = 3
+PUSH_RETRY_DELAY_S = 10
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ALGORITHMS_DIR = REPO_ROOT / "algorithms"
@@ -123,19 +128,69 @@ def remote_tag_exists(ref: str) -> bool:
     return result.returncode == 0
 
 
-def build_and_push(name: str, version: str, repository: str, commit: str) -> str:
-    """Builds `algorithms/<name>` with the OCI labels baked in, pushes it to
-    `<repository>/<name>:<version>`, and returns the pushed digest.
+def resolve_existing_digest(ref: str) -> str:
+    """The digest an already-published `ref` resolves to, read from the registry."""
+    result = subprocess.run(
+        ["docker", "buildx", "imagetools", "inspect", ref, "--format", "{{json .Manifest}}"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return json.loads(result.stdout)["digest"]
 
-    Refuses to proceed if that exact tag is already published remotely (semver tags
-    are immutable, AGENTS.md §11) -- proceeding would silently overwrite a release.
+
+def _push_with_retries(ref: str) -> str:
+    """`docker push`, retrying a few times: a real release run hit `error from
+    registry: denied` on one image after several of its layers had already
+    uploaded successfully (others in the same run pushed fine) -- consistent with
+    a transient registry-side issue (e.g. throttling across several pushes in a
+    row), not a permanent one, so a short retry is worth it before giving up."""
+    last_output = ""
+    for attempt in range(1, PUSH_RETRY_ATTEMPTS + 1):
+        push = subprocess.run(["docker", "push", ref], capture_output=True, text=True)
+        if push.returncode == 0:
+            return parse_pushed_digest(push.stdout)
+        last_output = f"{push.stdout}\n{push.stderr}"
+        if attempt < PUSH_RETRY_ATTEMPTS:
+            print(
+                f"'docker push {ref}' failed (attempt {attempt}/{PUSH_RETRY_ATTEMPTS}), "
+                f"retrying in {PUSH_RETRY_DELAY_S}s:\n{last_output}"
+            )
+            time.sleep(PUSH_RETRY_DELAY_S)
+    # Not check=True on the subprocess.run calls above: that raises
+    # CalledProcessError, whose default traceback shows only the command and exit
+    # code, not stdout/stderr -- exactly the output that would show *why* it
+    # failed (confirmed: a real release.yml run hit this blind spot directly,
+    # losing the actual registry error behind a bare "returned non-zero exit
+    # status 1"). Raise with both streams included instead.
+    raise RuntimeError(f"'docker push {ref}' failed after {PUSH_RETRY_ATTEMPTS} attempts:\n{last_output}")
+
+
+def build_and_push(name: str, version: str, repository: str, commit: str) -> str:
+    """Builds `algorithms/<name>` with the OCI labels baked in, and pushes it to
+    `<repository>/<name>:<version>` -- unless that exact tag is already published,
+    in which case it's adopted (its existing digest is read, nothing is rebuilt or
+    pushed) rather than refused outright.
+
+    This is deliberately adopt-if-present, not a hard refusal: semver tags are
+    immutable (AGENTS.md §11), so this never pushes over an existing tag either
+    way -- but a hard refusal here would make a release unrecoverable after a
+    *partial* failure (confirmed live: one release run pushed four of six images
+    successfully, crashed on a fifth, and -- because the crash happened before
+    `images.lock` could be written -- a retry would otherwise try to rebuild all
+    six from scratch and immediately refuse on the four that, as of the retry,
+    already exist). Adopting lets a retry pick up exactly where the previous
+    attempt left off.
     """
     ref = f"{repository}/{name}:{version}"
     if remote_tag_exists(ref):
-        raise RuntimeError(
-            f"'{ref}' already exists on the registry -- refusing to overwrite an immutable "
-            "release tag. If this version was never meant to be released, bump it again."
+        print(
+            f"'{ref}' already exists on the registry -- not rebuilding or pushing, "
+            "reusing its existing digest. If this version was meant to contain "
+            "different code, bump the version and release again; this never "
+            "overwrites an existing tag."
         )
+        return resolve_existing_digest(ref)
     subprocess.run(
         [
             "docker",
@@ -156,17 +211,7 @@ def build_and_push(name: str, version: str, repository: str, commit: str) -> str
         ],
         check=True,
     )
-    push = subprocess.run(["docker", "push", ref], capture_output=True, text=True)
-    # Not check=True: that raises CalledProcessError, whose default traceback shows
-    # only the command and exit code, not stdout/stderr -- exactly the output that
-    # would have shown *why* the push failed (confirmed: a real release.yml run hit
-    # this blind spot directly, losing the actual registry error behind a bare
-    # "returned non-zero exit status 1"). Print both before raising instead.
-    if push.returncode != 0:
-        raise RuntimeError(
-            f"'docker push {ref}' failed (exit {push.returncode}):\n{push.stdout}\n{push.stderr}"
-        )
-    return parse_pushed_digest(push.stdout)
+    return _push_with_retries(ref)
 
 
 def build_lock(repository: str, previous_lock: dict, commit: str, repo_tag: str) -> dict:

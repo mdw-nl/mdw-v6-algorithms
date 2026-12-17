@@ -112,3 +112,55 @@ def test_build_lock_raises_clearly_when_an_unreleased_algorithm_has_no_lock_entr
     with patch.object(bil, "plan", return_value=[]):
         with pytest.raises(AssertionError, match="no previous images.lock entry"):
             bil.build_lock("ghcr.io/org/repo", previous, commit="abc123", repo_tag="v1.0.0")
+
+
+def test_build_and_push_adopts_an_already_published_tag_instead_of_rebuilding(monkeypatch, capsys):
+    # Regression test: a real release run pushed 4/6 images successfully, crashed
+    # on a 5th, and -- because images.lock was never written -- a retry would
+    # otherwise try to rebuild all six and immediately refuse on the four that, by
+    # the time of the retry, already exist. Adopting instead of refusing is what
+    # makes that retry possible at all.
+    monkeypatch.setattr(bil, "remote_tag_exists", lambda ref: True)
+    monkeypatch.setattr(bil, "resolve_existing_digest", lambda ref: "sha256:" + "e" * 64)
+    with patch.object(bil, "subprocess") as fake_subprocess:
+        digest = bil.build_and_push("alpha_algo", "1.0.0", "ghcr.io/org/repo", "abc123")
+
+    assert digest == "sha256:" + "e" * 64
+    fake_subprocess.run.assert_not_called()  # never rebuilds or pushes
+    assert "already exists" in capsys.readouterr().out
+
+
+def test_push_with_retries_succeeds_after_a_transient_failure(monkeypatch):
+    monkeypatch.setattr(bil.time, "sleep", lambda _seconds: None)
+    attempts = []
+
+    def fake_run(cmd, **kwargs):
+        from types import SimpleNamespace
+
+        attempts.append(cmd)
+        if len(attempts) == 1:
+            return SimpleNamespace(returncode=1, stdout="", stderr="error from registry: denied")
+        return SimpleNamespace(
+            returncode=0, stdout="dev: digest: sha256:" + "d" * 64 + " size: 1\n", stderr=""
+        )
+
+    monkeypatch.setattr(bil.subprocess, "run", fake_run)
+
+    digest = bil._push_with_retries("ghcr.io/org/repo/alpha_algo:1.0.0")
+
+    assert digest == "sha256:" + "d" * 64
+    assert len(attempts) == 2
+
+
+def test_push_with_retries_raises_with_full_output_after_exhausting_attempts(monkeypatch):
+    monkeypatch.setattr(bil.time, "sleep", lambda _seconds: None)
+
+    def always_fails(cmd, **kwargs):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(returncode=1, stdout="", stderr="error from registry: denied")
+
+    monkeypatch.setattr(bil.subprocess, "run", always_fails)
+
+    with pytest.raises(RuntimeError, match="denied"):
+        bil._push_with_retries("ghcr.io/org/repo/alpha_algo:1.0.0")

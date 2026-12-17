@@ -58,8 +58,7 @@ anything real is always a visible, explicit step.
   curves, or ROC/calibration charts yet. AGENTS.md expects these eventually to live
   in the runner, never in an algorithm image — this is a deliberate gap in this
   first version, not a design decision to skip them permanently.
-- **`v6run list`** is a stub.
-- No release yet, so no `images.lock` — the image reference is still built as
-  `<algorithm>:<version>` (or the study's `image:` override), not resolved to a
-  published digest. `v6run new`'s `version:` is pre-filled from the installed
-  algorithm package's own version in the meantime.
+- **`v6run new`'s `version:`** is still pre-filled from the installed algorithm
+  package's own version, not `images.lock` — these usually agree, but
+  `images.lock` is the authoritative source once a release exists; worth
+  switching this over too.

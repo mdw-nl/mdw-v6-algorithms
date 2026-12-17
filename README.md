@@ -216,17 +216,22 @@ output shape is a major bump, recorded in that image's `CHANGELOG.md` alongside 
 explicit **"Results change: yes/no"** line, the thing researchers care about more
 than the API. A study file always names a specific version, never `latest`.
 
-**The runner is designed to never upgrade a study file on its own** — not its image
-version, not its parameters. Once the release pipeline described in
-[`HANDOFF.md`](HANDOFF.md) lands, a study's resolved image digest will be recorded in
-the results (so two runs of the same study file, same version, are verifiably the
-same image), and running a version this runner doesn't know about will fail with the
-exact install command for the release that does. Until then, bumping `version` in a
-study file is always your own, explicit choice anyway — a major version can rename
-parameters, and a released image is **never deleted**, even once a later version
-supersedes it, so an old study can always be rerun exactly as first run by installing
-the runner release that matches its `version` (the "run it once with `uvx`" command
-above).
+**The runner never upgrades a study file on its own** — not its image version, not
+its parameters. It resolves `algorithm`/`version` to an exact, digest-pinned image
+(`ghcr.io/.../<name>@sha256:...`) from its own bundled `images.lock`, records that
+resolved reference (plus the runner version, `study_format` and your profile name)
+in `run_info.json` alongside the results — so two runs of the same study file, same
+version, are verifiably the same image. If a study names a version this runner's
+`images.lock` doesn't have (an older study, or a typo), `run` refuses with a clear
+error rather than guessing; check [the releases page](https://github.com/mdw-nl/mdw-v6-algorithms/releases)
+for the runner release that was current when that version was in use. Bumping
+`version` in a study file is always your own, explicit choice — a major version can
+rename parameters, and a released image is **never deleted**, even once a later
+version supersedes it, so an old study can always be rerun exactly as first run by
+installing the runner release that matches its `version` (the "run it once with
+`uvx`" command above). If a newer runner release exists, `run` prints a one-line
+notice after a successful run (a quick, best-effort check — it never blocks a run
+if GitHub isn't reachable).
 
 ## For node admins
 
@@ -261,12 +266,12 @@ a client ever connects with a different one.
 - **"This organization has no public key registered" / "does not match this
   organization's public key"** — stop. See **Security** above; don't retry with a
   different key without talking to your node admin first.
-- **A task fails to even start, with an image-pull error from vantage6/Docker
-  itself** (not a `v6run` error) — the study's `version` likely isn't a version that
-  was actually released. Check the image's own `CHANGELOG.md` in this repo for its
-  released versions. (A clear, runner-side check for this — "this version isn't one
-  this runner release knows about, here's the exact command for the release that
-  does" — is planned; see [`HANDOFF.md`](HANDOFF.md).)
+- **"`<algorithm>` doesn't know about ... at all" / "only knows version ..., but
+  the study asks for ..."** — `run` refuses before ever creating a task: the
+  study's `version` isn't the one in this runner's own `images.lock`. Check the
+  image's own `CHANGELOG.md` in this repo for its released versions, or
+  [the releases page](https://github.com/mdw-nl/mdw-v6-algorithms/releases) for
+  the runner release that has the version your study names.
 - **Two-factor problems.** `v6run` only asks for a code when the server says your
   account needs one. If it doesn't ask but your account has 2FA enabled, your
   account may not have finished 2FA setup yet (log in through another vantage6

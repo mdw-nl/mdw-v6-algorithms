@@ -315,6 +315,23 @@ below.
    this sandbox, so this has only ever run against the local dev registry
    (`localhost:5151`).** Before trusting it on a real tag: run it once via
    `workflow_dispatch` and watch it closely, ideally on a throwaway version first.
+   - **Caught on the user's first real `workflow_dispatch` run (`version:
+     0.0.1-test`), the one thing a local dry run against the dev registry
+     structurally couldn't catch: `validate-version`'s semver regex rejected its
+     own suggested throwaway-version convention.** The regex required a strict
+     `X.Y.Z` with no suffix, but a `-test`/`-rc` suffix is exactly what marks a
+     throwaway release as one rather than looking like a real release -- a real,
+     if obvious in hindsight, gap in the "verified live against the dev registry"
+     testing this session did, since that testing never exercised the GitHub
+     Actions workflow YAML itself, only the script it calls. Fixed: the regex now
+     accepts an optional semver pre-release (`-test`, `-rc.1`, ...) and/or
+     build-metadata (`+...`) suffix. Also removed an unused `astral-sh/setup-uv@v4`
+     step from the `publish` job, found while re-auditing the whole file after this
+     failure -- nothing in that job actually needs `uv` (plain `python3`/`docker`/
+     `git`/`gh` throughout). **Re-run `workflow_dispatch` with the same
+     `0.0.1-test` after this fix lands on `main`** -- `release-plan`/`lint-and-test`/
+     `smoke`/`publish` are still completely unexercised against the real workflow
+     environment (only `validate-version`'s first step has actually run so far).
    - **Trigger: manual `workflow_dispatch` with a `version` input, not a push-based
      auto-trigger.** Decided this session, a simplification from the original plan
      above -- auto-triggering off "a version bump merged to main" needs a

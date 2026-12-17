@@ -7,11 +7,13 @@ study file once, then `v6run validate` it before anything touches a server, or
 
 ## Installation
 
-Not published yet. Once the runner has a release tag, researchers install it straight
-from this public repo, pinned to that tag, with no SSH key or package index needed:
+Not released yet (no `release.yml`/`images.lock` -- see HANDOFF.md's current phase).
+Once a release tag exists, install with **`uv`, not `pip`**: neither `v6core` nor
+`v6run` is on PyPI, and `uv tool install` resolves this repo's workspace dependencies
+straight out of a git install, which pip can't do:
 
 ```bash
-pip install "git+https://github.com/<org>/<repo>.git@runner/v<semver>#subdirectory=runner"
+uv tool install "git+https://github.com/<org>/<repo>@v<semver>#subdirectory=runner"
 ```
 
 Inside this repo's own workspace, it's already installed editable via `uv sync` (or
@@ -20,8 +22,11 @@ Inside this repo's own workspace, it's already installed editable via `uv sync` 
 ## CLI
 
 ```bash
+v6run init                         # once: writes a profile, stores your password
+v6run new <algorithm> -o study.yaml # not implemented yet
 v6run validate study.yaml          # local only -- no server connection
 v6run run study.yaml --out results/
+v6run logout <profile>             # removes a profile's stored password
 v6run list                         # not implemented yet
 ```
 
@@ -56,26 +61,38 @@ published, leave it unset -- `algorithm` + `version` resolve the image reference
 
 `profile: dev` in a study file resolves to the local dev network (`dev-network/`) by
 default: `http://localhost:7601`, api path `/api`, the dev network's well-known fake
-`dev_admin` account. All of it is overridable, and any *other* profile name works the
-same way with no built-in defaults -- every setting for a profile named `<name>` comes
-from an environment variable `V6RUN_<NAME>_*` (uppercased), and a real profile fails
-loudly if a required one is missing rather than falling back to anything:
+`dev_admin` account -- nothing to set up.
 
-| Variable | Required | `dev` default | Notes |
-|---|---|---|---|
-| `V6RUN_<NAME>_SERVER_URL` | yes | `http://localhost` | |
-| `V6RUN_<NAME>_PORT` | yes | `7601` | |
-| `V6RUN_<NAME>_API_PATH` | no | `/api` | |
-| `V6RUN_<NAME>_USERNAME` | yes | `dev_admin` | |
-| `V6RUN_<NAME>_PASSWORD` | yes | (dev network's fake password) | |
-| `V6RUN_<NAME>_DATABASE_LABEL` | no | `default` | Must match what every node in the collaboration registered its dataset under. |
-| `V6RUN_<NAME>_PRIVATE_KEY_PATH` | no | unset (unencrypted) | See **Encryption** below. |
+Any other profile is written once with **`v6run init`**, which asks for the server
+URL/port/API path, collaboration, initiating org, database label, username, an
+optional private key path, and where to keep the password -- then writes
+`~/.config/v6run/profiles.yaml` (`platformdirs.user_config_dir("v6run")`, `chmod 600`).
+**No secret is ever written into that file.** The password itself goes to the OS
+keychain by default (`password_storage: keychain`, via the `keyring` package --
+refuses a plaintext/"fail" backend), or is asked for on every run
+(`password_storage: prompt`). `v6run logout <profile>` removes a stored password.
 
-Credentials never go in a study file or in code (AGENTS.md §9.5), following grimoire's
-secrets policy (`company/security.md`): set them from a file **outside this repo**
-(e.g. `~/.v6run-prod.env`, `chmod 600`, `source`d before running `v6run`) -- never
-inside the project directory, where an editor or file-watching tool could surface a
-secret in plaintext the moment it's saved.
+Every field can still be overridden (or supplied entirely) with an environment
+variable `V6RUN_<NAME>_*` (uppercased) -- this still takes priority over the profile
+file, so CI, the `dev` profile and automated runs work exactly as before:
+
+| Variable | `dev` default | Notes |
+|---|---|---|
+| `V6RUN_<NAME>_SERVER_URL` | `http://localhost` | |
+| `V6RUN_<NAME>_PORT` | `7601` | |
+| `V6RUN_<NAME>_API_PATH` | `/api` | |
+| `V6RUN_<NAME>_USERNAME` | `dev_admin` | |
+| `V6RUN_<NAME>_PASSWORD` | (dev network's fake password) | Overrides keychain/prompt; the way to automate a non-interactive run. |
+| `V6RUN_<NAME>_DATABASE_LABEL` | `default` | Must match what every node in the collaboration registered its dataset under. |
+| `V6RUN_<NAME>_PRIVATE_KEY_PATH` | unset (unencrypted) | See **Encryption** below. |
+| `V6RUN_<NAME>_COLLABORATION` / `V6RUN_<NAME>_INITIATING_ORG` | unset | A study file may also override either of these directly. |
+
+A profile other than `dev` has no built-in defaults either way -- every required value
+must come from the profile file or an explicit env var, so connecting to anything real
+is always a visible, explicit step. Credentials never go in a study file or in code
+(AGENTS.md §9.5), following grimoire's secrets policy (`company/security.md`): never
+put a real key file inside this project directory either, where an editor or
+file-watching tool could surface a secret in plaintext the moment it's saved.
 
 ### Encryption
 
@@ -91,16 +108,23 @@ public key and break the node's own ability to decrypt tasks until its config is
 updated to match. If a run ever logs "uploading public key" or "does not match HQ's
 public key," stop and recheck `PRIVATE_KEY_PATH` before running anything else.
 
-This is implemented (`v6run.runstudy._setup_encryption`) but not yet exercised against
-a real encryption-enforcing collaboration -- the dev network is unencrypted, so only
-the "no key configured" path has been tested live.
+Before ever calling the real `setup_encryption()`, the runner fetches the
+organization's currently registered public key and checks it against the configured
+private key (`v6run.runstudy._verify_registered_key_matches`) -- it refuses to
+continue, with no upload possible, if they don't match **or** if the server has no key
+registered for the organization yet. If you ever see this error, stop and ask your
+node admin for the organization's existing private key; never generate a new one.
+
+This is implemented but not yet exercised against a real encryption-enforcing
+collaboration -- the dev network is unencrypted, so only the "no key configured" path
+has been tested live.
 
 ### Two-factor authentication
 
-Pass `--mfa` to `v6run run` on a server with 2FA enabled; it prompts for a fresh
-six-digit code right before authenticating (a TOTP code is single-use and expires in
-seconds, so there's nothing to usefully store ahead of time). Omit it if the account
-has no 2FA.
+No flag needed: `v6run run` tries to log in without a code first, and asks for one
+interactively only if the server says this account requires it. Pass
+`--mfa-code <code>` instead if you already have one (e.g. scripting a single run
+non-interactively).
 
 ## Known gaps (first version)
 
@@ -109,5 +133,7 @@ has no 2FA.
   curves, or ROC/calibration charts yet. AGENTS.md expects these eventually to live
   in the runner, never in an algorithm image -- this is a deliberate gap in this
   first version, not a design decision to skip them permanently.
-- **`v6run list`** is a stub.
-- Only the `dev` profile is defined.
+- **`v6run list`** and **`v6run new`** are stubs.
+- No release yet, so no `images.lock` -- the image reference is still built as
+  `<algorithm>:<version>` (or the study's `image:` override), not resolved to a
+  published digest.

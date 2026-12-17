@@ -1,10 +1,20 @@
-"""`v6run` CLI (AGENTS.md §9.4): `v6run validate study.yaml`, `v6run run study.yaml --out results/`."""
+"""`v6run` CLI (AGENTS.md §9.4): `v6run init`, `v6run validate study.yaml`,
+`v6run run study.yaml --out results/`, `v6run logout <profile>`."""
 
 import argparse
 import sys
 
+from v6run.init_cmd import run_init, run_logout
 from v6run.runstudy import RunnerError, run
 from v6run.validate import validate
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    return run_init(args.name)
+
+
+def _cmd_logout(args: argparse.Namespace) -> int:
+    return run_logout(args.name)
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
@@ -19,11 +29,8 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 
 
 def _cmd_run(args: argparse.Namespace) -> int:
-    mfa_code = None
-    if args.mfa:
-        mfa_code = input("Two-factor authentication code (Enter to skip): ").strip() or None
     try:
-        result = run(args.study, out_dir=args.out, wait_timeout_s=args.wait_timeout, mfa_code=mfa_code)
+        result = run(args.study, out_dir=args.out, wait_timeout_s=args.wait_timeout, mfa_code=args.mfa_code)
     except RunnerError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
@@ -42,6 +49,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    init_parser = subparsers.add_parser("init", help="Interactively write a server connection profile.")
+    init_parser.add_argument("name", nargs="?", default=None, help="Profile name (asked for if omitted).")
+    init_parser.set_defaults(func=_cmd_init)
+
+    logout_parser = subparsers.add_parser("logout", help="Remove a profile's stored password.")
+    logout_parser.add_argument("name", help="Profile name.")
+    logout_parser.set_defaults(func=_cmd_logout)
+
     validate_parser = subparsers.add_parser("validate", help="Validate a study file without running it.")
     validate_parser.add_argument("study", help="Path to the study YAML file.")
     validate_parser.set_defaults(func=_cmd_validate)
@@ -56,9 +71,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Seconds to wait for the task to finish (default: 600).",
     )
     run_parser.add_argument(
-        "--mfa",
-        action="store_true",
-        help="Prompt for a two-factor code before connecting (needed on servers with 2FA enabled).",
+        "--mfa-code",
+        default=None,
+        help=(
+            "Two-factor authentication code, if you already have one. Normally unnecessary: "
+            "v6run asks for one interactively only if the server requires it."
+        ),
     )
     run_parser.set_defaults(func=_cmd_run)
 

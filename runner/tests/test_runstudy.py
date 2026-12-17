@@ -1,9 +1,41 @@
 import json
+from dataclasses import dataclass
 from unittest.mock import patch
 
 import pytest
+from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 
-from v6run.runstudy import RunnerError, _lookup_id, _setup_encryption, _wait_for_task, run
+from v6run.runstudy import (
+    RunnerError,
+    _fresh_cryptor,
+    _lookup_id,
+    _setup_encryption,
+    _verify_registered_key_matches,
+    _wait_for_task,
+    run,
+)
+
+
+def _write_private_key(path) -> str:
+    """Writes a fresh RSA keypair to `path` and returns its public key (base64 PEM,
+    matching what the server would hand back as `organization.public_key`).
+
+    Uses `_fresh_cryptor`, not `RSACryptor(path)` directly: `RSACryptor` is a
+    process-wide singleton (see `_fresh_cryptor`'s docstring in runstudy.py), so a
+    bare `RSACryptor(path)` here would silently return a previous test's cached
+    instance instead of reflecting the key just written whenever more than one test
+    in this file creates a key in the same pytest process.
+    """
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048, backend=default_backend())
+    pem = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    path.write_bytes(pem)
+    return _fresh_cryptor(path).public_key_str
 
 
 def test_lookup_id_finds_match():
@@ -66,13 +98,9 @@ class _FakeResultClient:
         return {"data": [{"result": json.dumps(self._envelope)}]}
 
 
-class _FakeRunClient:
-    def __init__(self):
-        self.status_requests = 0
-
-    def request(self, path):
-        self.status_requests += 1
-        return {"status": "completed"}
+@dataclass
+class _FakeWhoAmI:
+    organization_id: int = 10
 
 
 class _FakeVantage6Client:
@@ -96,10 +124,14 @@ class _FakeVantage6Client:
         }
         self.result = _FakeResultClient(envelope)
         self.authenticated_with = None
+        self.whoami = _FakeWhoAmI()
+        self.organization_public_key: str | None = None
         self._status_calls = 0
+        self.token = None
 
     def authenticate(self, username, password, mfa_code=None):
         self.authenticated_with = (username, password, mfa_code)
+        self.token = "fake-token"
 
     def setup_encryption(self, key):
         self.encryption_key_path = key
@@ -108,6 +140,8 @@ class _FakeVantage6Client:
         self.collaboration_id = collaboration_id
 
     def request(self, path):
+        if path.startswith("organization/"):
+            return {"public_key": self.organization_public_key}
         self._status_calls += 1
         return {"status": "completed"}
 
@@ -141,6 +175,31 @@ def test_run_passes_mfa_code_to_authenticate(study_file, tmp_path):
     assert client.authenticated_with == ("dev_admin", "ior8ahP7ahqu3ees", "123456")
 
 
+def test_run_prompts_for_mfa_code_only_when_the_server_asks_for_one(study_file, tmp_path, monkeypatch):
+    class _Needs2FAClient(_FakeVantage6Client):
+        def authenticate(self, username, password, mfa_code=None):
+            if mfa_code is None:
+                raise Exception("Please include your two-factor authentication code")
+            super().authenticate(username, password, mfa_code)
+
+    monkeypatch.setattr("v6run.runstudy._prompt_mfa_code", lambda: "654321")
+    with patch("v6run.runstudy.Client", _Needs2FAClient) as fake_cls:
+        run(str(study_file), out_dir=str(tmp_path / "out"))
+
+    client = fake_cls.instances[-1]
+    assert client.authenticated_with == ("dev_admin", "ior8ahP7ahqu3ees", "654321")
+
+
+def test_run_raises_clear_error_on_plain_authentication_failure(study_file, tmp_path):
+    class _BadPasswordClient(_FakeVantage6Client):
+        def authenticate(self, username, password, mfa_code=None):
+            raise Exception("Failed to authenticate")
+
+    with patch("v6run.runstudy.Client", _BadPasswordClient):
+        with pytest.raises(RunnerError, match="Authentication failed"):
+            run(str(study_file), out_dir=str(tmp_path / "out"))
+
+
 def test_organizations_conflict_between_top_level_and_params_is_a_runner_error(study_dict, tmp_path):
     import yaml
 
@@ -166,12 +225,53 @@ def test_setup_encryption_raises_clearly_when_key_file_is_missing(tmp_path):
         _setup_encryption(client, private_key_path=str(missing))
 
 
-def test_setup_encryption_uses_real_key_when_file_exists(tmp_path):
+def test_setup_encryption_uses_real_key_when_it_matches_the_server(tmp_path):
     key_path = tmp_path / "privkey.pem"
-    key_path.write_text("fake key material")
+    public_key = _write_private_key(key_path)
     client = _FakeVantage6Client()
+    client.organization_public_key = public_key
+
     _setup_encryption(client, private_key_path=str(key_path))
+
     assert client.encryption_key_path == str(key_path)
+
+
+def test_setup_encryption_aborts_when_server_has_no_registered_key(tmp_path):
+    """HANDOFF.md "current phase" 'do' 10 -- this is the case most likely to silently
+    overwrite an organization's key: a freshly generated or wrong key, pointed at an
+    organization that has never registered one yet. Must never reach the real
+    `setup_encryption()` call, which would upload it."""
+    key_path = tmp_path / "privkey.pem"
+    _write_private_key(key_path)
+    client = _FakeVantage6Client()
+    client.organization_public_key = None
+
+    with pytest.raises(RunnerError, match="no public key registered"):
+        _setup_encryption(client, private_key_path=str(key_path))
+    assert client.encryption_key_path is None
+
+
+def test_setup_encryption_aborts_when_key_does_not_match_registered_key(tmp_path):
+    key_path = tmp_path / "privkey.pem"
+    _write_private_key(key_path)
+    other_key_path = tmp_path / "other.pem"
+    other_public_key = _write_private_key(other_key_path)
+
+    client = _FakeVantage6Client()
+    client.organization_public_key = other_public_key  # registered key belongs to a DIFFERENT key pair
+
+    with pytest.raises(RunnerError, match="does not match"):
+        _setup_encryption(client, private_key_path=str(key_path))
+    assert client.encryption_key_path is None
+
+
+def test_verify_registered_key_matches_is_the_function_setup_encryption_delegates_to(tmp_path):
+    key_path = tmp_path / "privkey.pem"
+    public_key = _write_private_key(key_path)
+    client = _FakeVantage6Client()
+    client.organization_public_key = public_key
+
+    _verify_registered_key_matches(client, key_path)  # must not raise
 
 
 def test_run_pads_task_input_to_dodge_the_server_encryption_check_bug(study_file, tmp_path):
@@ -215,4 +315,16 @@ def test_run_raises_runner_error_for_unknown_organization(study_dict, tmp_path):
 
     with patch("v6run.runstudy.Client", _FakeVantage6Client):
         with pytest.raises(RunnerError, match="does-not-exist"):
+            run(str(path))
+
+
+def test_run_raises_runner_error_when_study_and_profile_both_omit_collaboration(study_dict, tmp_path):
+    import yaml
+
+    del study_dict["collaboration"]
+    path = tmp_path / "study.yaml"
+    path.write_text(yaml.safe_dump(study_dict))
+
+    with patch("v6run.runstudy.Client", _FakeVantage6Client):
+        with pytest.raises(RunnerError, match="collaboration"):
             run(str(path))

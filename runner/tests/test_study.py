@@ -10,6 +10,20 @@ def test_load_study_parses_valid_file(study_file):
     assert study.organizations == ["alpha", "beta"]
 
 
+def test_study_format_defaults_to_1_when_omitted(study_dict):
+    assert "study_format" not in study_dict
+    study = Study.model_validate(study_dict)
+    assert study.study_format == 1
+
+
+def test_collaboration_and_initiating_org_are_optional_overrides(study_dict):
+    del study_dict["collaboration"]
+    del study_dict["initiating_org"]
+    study = Study.model_validate(study_dict)
+    assert study.collaboration is None
+    assert study.initiating_org is None
+
+
 def test_rejects_latest_as_version(study_dict):
     study_dict["version"] = "latest"
     with pytest.raises(ValidationError):

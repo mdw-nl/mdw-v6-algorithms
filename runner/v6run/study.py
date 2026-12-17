@@ -1,9 +1,8 @@
 """The study-file schema (AGENTS.md §9.5).
 
 ```yaml
+study_format: 1
 profile: dev
-collaboration: lung-study
-initiating_org: alpha
 algorithm: descriptive_statistics
 version: 1.2.0
 organizations: [alpha, beta]   # optional; default = all
@@ -11,13 +10,21 @@ params:
   statistics: {age: {stats: [mean]}}
 output: results/descriptive
 ```
+
+`collaboration`/`initiating_org` live in the profile (written by `v6run init`); a
+study file may still set either here as an explicit override, for a profile reused
+across more than one collaboration.
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+#: Bumped only on a breaking change to this schema, so the runner can keep reading
+#: old study files across a format change (HANDOFF.md "current phase").
+CURRENT_STUDY_FORMAT = 1
 
 
 class Study(BaseModel):
@@ -25,9 +32,18 @@ class Study(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    study_format: Literal[1] = Field(
+        default=CURRENT_STUDY_FORMAT, description="Study file schema version. Never hand-edit this."
+    )
     profile: str = Field(description="Server/collaboration profile; 'dev' is the local dev network.")
-    collaboration: str = Field(description="Name of the collaboration to run against.")
-    initiating_org: str = Field(description="Name of the organization creating the task.")
+    collaboration: str | None = Field(
+        default=None,
+        description="Name of the collaboration to run against. Defaults to the profile's.",
+    )
+    initiating_org: str | None = Field(
+        default=None,
+        description="Name of the organization creating the task. Defaults to the profile's.",
+    )
     algorithm: str = Field(
         description="Importable Python package name of the algorithm, e.g. 'descriptive_statistics'."
     )

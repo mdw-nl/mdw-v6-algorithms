@@ -256,13 +256,17 @@ for most tests.
 test` equivalents (`ruff format --check`, `ruff check`, `ty check`, `pytest` -- all
 run from a `UV_PROJECT_ENVIRONMENT` pointed outside the repo, not `.venv`, to avoid
 the shared-sandbox `.venv` trap below -- see "New gotchas" for a real slip-up this
-same session, caught immediately). 468 tests pass (up from 371). Committed as a
+same session, caught immediately). 478 tests pass (up from 371). Committed as a
 sequence of small, independently-revertable commits, each kept green.** Item 4
-(`release.yml` + `images.lock`) is built and exercised live against the local dev
-registry, but **completely unverified against the real GHCR** -- see item 4's own
-notes before trusting it on a real tag. Still open: item 5 (wire `images.lock` into
-the runner) and item 8 (first real release) -- see "Still unimplemented / open"
-below.
+(`release.yml` + `images.lock`) went all the way to a real, successful release:
+`v0.0.1-test` is a published GitHub release with `images.lock` attached, a real git
+tag, and a commit on `main` -- all six images are on GHCR with verified-anonymous-
+pullable real digests. It took four real `workflow_dispatch` runs to get there, each
+one surfacing and fixing a genuine bug (see item 4's own notes for the full story).
+Still open: item 5 (wire `images.lock` into the runner) and item 8 (the first *real*
+release, as opposed to this throwaway `-test` one) -- see "Still unimplemented /
+open" below. Also did an unplanned but requested CI improvement: smoke testing now
+splits per example study, not per algorithm (see "New gotchas").
 
 0. ~~Update AGENTS.md~~ **Done.** §9.4/§9.5/§11/§11.1 now describe uv-only install,
    the profile file, `study_format`, and the one-repo-tag release design.
@@ -310,11 +314,25 @@ below.
    - `runner/README.md` patched for accuracy (profile file, no `--mfa`, key guard) --
      **not** the full rewrite work item 7 asks for; that's still open.
 
-4. ~~**Release workflow** (`release.yml`) and `images.lock`~~ **Done, but
-   completely unverified against the real registry -- ghcr.io isn't reachable from
-   this sandbox, so this has only ever run against the local dev registry
-   (`localhost:5151`).** Before trusting it on a real tag: run it once via
-   `workflow_dispatch` and watch it closely, ideally on a throwaway version first.
+4. ~~**Release workflow** (`release.yml`) and `images.lock`~~ **Done, and now
+   verified end to end against the real registry: `v0.0.1-test` is a real,
+   published, non-draft GitHub release** (https://github.com/mdw-nl/mdw-v6-algorithms/releases/tag/v0.0.1-test),
+   **with `images.lock` attached as an asset, a real `v0.0.1-test` git tag, and a
+   commit on `main` ("Release v0.0.1-test: update images.lock") carrying it.** All
+   six images are on GHCR with real digests recorded in the lock (confirmed by
+   fetching it directly: `curl -s https://raw.githubusercontent.com/mdw-nl/
+   mdw-v6-algorithms/v0.0.1-test/runner/v6run/images.lock`), and `publish`'s own
+   `verify-public` step passed, confirming anonymous pulls work. It took four real
+   `workflow_dispatch` runs to get here (semver-regex bug → swallowed-error bug →
+   partial-failure deadlock bug, each one a genuine finding fixed along the way,
+   see below) -- the fifth run, with every fix in place, went green across all 11
+   jobs (`validate-version`, `release-plan`, `lint-and-test`, all 7 `smoke` jobs,
+   `publish`). **The "brand-new GHCR package" 403 theory never had to be
+   invoked** -- every package pushed fine once the real errors were visible and
+   the retry/resume logic was in place, so whatever `logistic_regression` hit on
+   run 3 really was transient. This is the first real confirmation that the
+   whole pipeline -- plan → smoke → build → push → lock → commit → tag → release
+   -- works for real, not just against the local dev registry.
    - **Caught on the user's first real `workflow_dispatch` run (`version:
      0.0.1-test`), the one thing a local dry run against the dev registry
      structurally couldn't catch: `validate-version`'s semver regex rejected its
@@ -366,15 +384,18 @@ below.
        `docker push` itself, in case the `logistic_regression` failure really was
        transient/rate-limiting -- a reasonable mitigation given the evidence, not a
        confirmed fix for a known root cause.
-   - **Re-run `workflow_dispatch` with the same `0.0.1-test` after these fixes land
-     on `main`.** `release-plan`/`lint-and-test`/`smoke` have now all been verified
-     live, repeatedly; `publish` has gotten further each time (1 → 2 → 4 of 6
-     images) but has not yet completed a full run. If `logistic_regression` (or
-     `poisson_regression`, never yet attempted) fails again with the same "denied
-     after some layers pushed" shape even after the retry logic, that's new
-     evidence this isn't transient and needs further investigation (e.g. whether
-     GHCR is throttling many pushes from one workflow run/token in quick
-     succession) -- don't assume it's fixed just because the retry logic landed.
+   - **Resolved: the fourth real run (`workflow_dispatch`, same `0.0.1-test`)
+     went green end to end** -- all six images pushed cleanly, no "denied" error
+     at all this time. Whatever `logistic_regression` hit on run 3 didn't
+     recur, consistent with it having been transient rather than a systemic GHCR
+     restriction -- the retry-with-backoff and adopt-on-resume logic were in
+     place for this run but weren't actually needed to reach success (no retries
+     were triggered; everything pushed on the first attempt). If a future
+     release run does hit the same "denied after some layers pushed" shape, the
+     retry logic should now paper over a one-off transient failure
+     automatically; if it still fails after 3 attempts, that *would* be real
+     evidence of something systemic worth investigating (e.g. GHCR throttling
+     many pushes from one workflow run/token in quick succession).
    - **Trigger: manual `workflow_dispatch` with a `version` input, not a push-based
      auto-trigger.** Decided this session, a simplification from the original plan
      above -- auto-triggering off "a version bump merged to main" needs a
@@ -425,11 +446,11 @@ below.
      set only for real by `release/build_images_lock.py`'s `build_and_push`.
      Verified live with a real `docker build --build-arg ... && docker inspect
      --format '{{json .Config.Labels}}'` -- labels came through correctly.
-   - **Package creation:** the first push of each release package (`<name>`, not
-     `dev/<name>`) may still hit the "brand-new package" GHCR 403 `dev-images.yml`'s
-     packages did (see "Still unimplemented / open") -- not something this session
-     could check (no GHCR access). Check which packages already exist before the
-     first real release run.
+   - **Resolved: the "brand-new package" 403 theory turned out not to apply to
+     release (non-`dev/`) packages at all.** All six were pushed for the first
+     time ever by `v0.0.1-test`'s release run with zero manual bootstrap --
+     `GITHUB_TOKEN` alone was sufficient. The one transient "denied" error seen
+     along the way (see item 4's own notes above) wasn't this.
    - **Not done:** the "Fix the image fallback" bullet from the original plan
      (`runstudy.py`'s `f"{study.algorithm}:{study.version}"` image reference, no
      registry prefix) is runner-side code, moved to item 5 below where it belongs --
@@ -1165,10 +1186,15 @@ The underlying lessons stay true.)
   create that package — not a workflow bug each time, just an expected one-time
   step per algorithm, not yet done for anything but `descriptive_statistics`.
   `release.yml` (the tag-triggered, semver, immutable-release counterpart) is a
-  separate, higher-stakes piece not started yet. It's now work item 4 of the
-  current phase, with a different shape from AGENTS.md §11.1's original design:
-  one repo tag plus `images.lock`, not per-image tags. The same 403 may hit the
-  first push of each *release* package too.
+  separate, higher-stakes piece, now done (item 4) with a different shape from
+  AGENTS.md §11.1's original design: one repo tag plus `images.lock`, not
+  per-image tags. **Resolved: the same 403 did *not* hit the first push of each
+  release package** -- `v0.0.1-test`'s real release run pushed all six for the
+  first time ever with zero manual bootstrap. Whatever caused the one-time
+  `dev/<name>` 403 above apparently doesn't apply to the release-package path
+  the same way (or GHCR's behaviour around this has changed since); don't assume
+  a fresh `dev/<name>` package will skip the bootstrap step just because the
+  release path didn't need it.
 - **Researcher-facing runner work** (profile file, keychain, key-mismatch guard,
   `images.lock`, `v6run new`/`list`, README rewrite): see "Current phase" at the top.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives

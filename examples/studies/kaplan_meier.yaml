@@ -4,9 +4,8 @@
 # `image` pins this to the locally pushed dev build (`make push-local
 # IMAGE=kaplan_meier`) rather than a released semver tag -- once this image has a
 # real release, drop `image` and bump `version` instead.
+study_format: 1
 profile: dev
-collaboration: mdw-dev
-initiating_org: alpha
 algorithm: kaplan_meier
 version: 0.1.0
 image: localhost:5151/kaplan_meier:dev

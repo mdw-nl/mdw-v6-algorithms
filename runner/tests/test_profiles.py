@@ -4,7 +4,17 @@ import yaml
 from v6run import profiles
 from v6run.profiles import ServerProfile, UnknownProfileError, resolve_profile
 
-_ALL_KEYS = ["SERVER_URL", "PORT", "API_PATH", "USERNAME", "PASSWORD", "DATABASE_LABEL", "PRIVATE_KEY_PATH"]
+_ALL_KEYS = [
+    "SERVER_URL",
+    "PORT",
+    "API_PATH",
+    "USERNAME",
+    "PASSWORD",
+    "DATABASE_LABEL",
+    "PRIVATE_KEY_PATH",
+    "COLLABORATION",
+    "INITIATING_ORG",
+]
 
 
 @pytest.fixture(autouse=True)
@@ -48,8 +58,8 @@ def test_dev_profile_has_working_defaults_with_no_env_vars_set(monkeypatch):
     assert profile.password == "ior8ahP7ahqu3ees"
     assert profile.database_label == "default"
     assert profile.private_key_path is None
-    assert profile.collaboration is None
-    assert profile.initiating_org is None
+    assert profile.collaboration == "mdw-dev"
+    assert profile.initiating_org == "alpha"
 
 
 def test_dev_profile_env_vars_override_defaults(monkeypatch):

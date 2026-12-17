@@ -31,15 +31,17 @@ CONFIG_DIR = Path(platformdirs.user_config_dir("v6run"))
 PROFILES_PATH = CONFIG_DIR / "profiles.yaml"
 
 _DEV_DEFAULTS = {
-    # Matches dev-network/README.md's committed, fake dev_admin account and the server
-    # port devnet.py actually starts on -- dev-only and fine to default to since none of
-    # this is ever reused anywhere else.
+    # Matches dev-network/README.md's committed, fake dev_admin account, collaboration
+    # name and the server port devnet.py actually starts on -- dev-only and fine to
+    # default to since none of this is ever reused anywhere else.
     "SERVER_URL": "http://localhost",
     "PORT": "7601",
     "API_PATH": "/api",
     "USERNAME": "dev_admin",
     "PASSWORD": "ior8ahP7ahqu3ees",
     "DATABASE_LABEL": "default",
+    "COLLABORATION": "mdw-dev",
+    "INITIATING_ORG": "alpha",
 }
 
 

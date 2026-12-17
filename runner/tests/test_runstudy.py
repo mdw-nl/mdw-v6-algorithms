@@ -318,10 +318,22 @@ def test_run_raises_runner_error_for_unknown_organization(study_dict, tmp_path):
             run(str(path))
 
 
-def test_run_raises_runner_error_when_study_and_profile_both_omit_collaboration(study_dict, tmp_path):
+def test_run_raises_runner_error_when_study_and_profile_both_omit_collaboration(
+    study_dict, tmp_path, monkeypatch
+):
     import yaml
 
+    # The 'dev' profile now defaults collaboration/initiating_org (matching the dev
+    # network's fixed 'mdw-dev'/'alpha') -- use a fresh, fully env-var-configured
+    # profile instead, to test the generic "nowhere to get it from" path rather than
+    # a dev-profile quirk.
+    study_dict["profile"] = "bare"
     del study_dict["collaboration"]
+    del study_dict["initiating_org"]
+    monkeypatch.setenv("V6RUN_BARE_SERVER_URL", "http://localhost")
+    monkeypatch.setenv("V6RUN_BARE_PORT", "7601")
+    monkeypatch.setenv("V6RUN_BARE_USERNAME", "someone")
+    monkeypatch.setenv("V6RUN_BARE_PASSWORD", "hunter2")
     path = tmp_path / "study.yaml"
     path.write_text(yaml.safe_dump(study_dict))
 

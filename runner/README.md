@@ -23,12 +23,19 @@ Inside this repo's own workspace, it's already installed editable via `uv sync` 
 
 ```bash
 v6run init                         # once: writes a profile, stores your password
-v6run new <algorithm> -o study.yaml # not implemented yet
+v6run new <algorithm> -o study.yaml
 v6run validate study.yaml          # local only -- no server connection
 v6run run study.yaml --out results/
 v6run logout <profile>             # removes a profile's stored password
 v6run list                         # not implemented yet
 ```
+
+`new` generates a study file template from the algorithm's own params model (the same
+one `validate` checks against) -- every required field is shown empty with its
+description as a comment, every optional field is commented out with its default.
+`version` is pre-filled from the algorithm package actually installed in this
+environment (not yet `images.lock` -- that doesn't exist until a release does, see
+HANDOFF.md's current phase).
 
 `validate` checks the study file's shape and validates `params` against the
 algorithm's params model (found by importing `<algorithm>.params`) -- entirely
@@ -133,7 +140,7 @@ non-interactively).
   curves, or ROC/calibration charts yet. AGENTS.md expects these eventually to live
   in the runner, never in an algorithm image -- this is a deliberate gap in this
   first version, not a design decision to skip them permanently.
-- **`v6run list`** and **`v6run new`** are stubs.
+- **`v6run list`** is a stub.
 - No release yet, so no `images.lock` -- the image reference is still built as
   `<algorithm>:<version>` (or the study's `image:` override), not resolved to a
   published digest.

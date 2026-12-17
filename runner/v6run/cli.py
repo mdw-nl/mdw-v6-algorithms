@@ -5,6 +5,7 @@ import argparse
 import sys
 
 from v6run.init_cmd import run_init, run_logout
+from v6run.new_cmd import run_new
 from v6run.runstudy import RunnerError, run
 from v6run.validate import validate
 
@@ -15,6 +16,10 @@ def _cmd_init(args: argparse.Namespace) -> int:
 
 def _cmd_logout(args: argparse.Namespace) -> int:
     return run_logout(args.name)
+
+
+def _cmd_new(args: argparse.Namespace) -> int:
+    return run_new(args.algorithm, args.output, profile=args.profile)
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
@@ -56,6 +61,16 @@ def build_parser() -> argparse.ArgumentParser:
     logout_parser = subparsers.add_parser("logout", help="Remove a profile's stored password.")
     logout_parser.add_argument("name", help="Profile name.")
     logout_parser.set_defaults(func=_cmd_logout)
+
+    new_parser = subparsers.add_parser("new", help="Generate a study file template for an algorithm.")
+    new_parser.add_argument("algorithm", help="Algorithm package name, e.g. 'descriptive_statistics'.")
+    new_parser.add_argument(
+        "-o", "--output", default="study.yaml", help="Path to write the template to (default: study.yaml)."
+    )
+    new_parser.add_argument(
+        "--profile", default="dev", help="Profile name to put in the template (default: dev)."
+    )
+    new_parser.set_defaults(func=_cmd_new)
 
     validate_parser = subparsers.add_parser("validate", help="Validate a study file without running it.")
     validate_parser.add_argument("study", help="Path to the study YAML file.")

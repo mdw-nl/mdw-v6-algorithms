@@ -1637,6 +1637,12 @@ name = "v6run"
 version = "0.1.0"
 source = { editable = "runner" }
 dependencies = [
+    { name = "cox-regression" },
+    { name = "descriptive-statistics" },
+    { name = "kaplan-meier" },
+    { name = "linear-regression" },
+    { name = "logistic-regression" },
+    { name = "poisson-regression" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "v6core" },
@@ -1645,6 +1651,12 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "cox-regression", editable = "algorithms/cox_regression" },
+    { name = "descriptive-statistics", editable = "algorithms/descriptive_statistics" },
+    { name = "kaplan-meier", editable = "algorithms/kaplan_meier" },
+    { name = "linear-regression", editable = "algorithms/linear_regression" },
+    { name = "logistic-regression", editable = "algorithms/logistic_regression" },
+    { name = "poisson-regression", editable = "algorithms/poisson_regression" },
     { name = "pydantic", specifier = ">=2.6.0" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "v6core", editable = "packages/v6core" },

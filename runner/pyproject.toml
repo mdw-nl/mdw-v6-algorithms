@@ -5,6 +5,12 @@ description = "Researcher-facing CLI and Python API for running studies against 
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "v6core",
+    "descriptive_statistics",
+    "linear_regression",
+    "poisson_regression",
+    "logistic_regression",
+    "kaplan_meier",
+    "cox_regression",
     "vantage6-client==4.14.0",
     "pydantic>=2.6.0",
     "pyyaml>=6.0",
@@ -22,3 +28,9 @@ packages = ["v6run"]
 
 [tool.uv.sources]
 v6core = { workspace = true }
+descriptive_statistics = { workspace = true }
+linear_regression = { workspace = true }
+poisson_regression = { workspace = true }
+logistic_regression = { workspace = true }
+kaplan_meier = { workspace = true }
+cox_regression = { workspace = true }

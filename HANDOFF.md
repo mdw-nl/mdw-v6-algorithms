@@ -6,7 +6,409 @@ rules, testing, legacy porting notes per algorithm). This file is the supplement
 already proven to work, what's still open, and the traps that cost real debugging time
 this round so you don't have to re-discover them.
 
-## Where things stand
+## Current phase: make running a study easy for researchers (start here)
+
+Agreed with the user on 2026-12-17. **This is the current work.** Everything under
+"Where things stand" below is the finished algorithm-porting phase, kept for reference.
+
+### Goal and hard constraints
+
+- **Goal:** a researcher runs a study with **one install command, a one-time
+  `v6run init`, one study file they fill in, and one `v6run run`**. No cloning this
+  repo, no Docker, no `make`, no editing Python, no handling image digests. The only
+  things a researcher chooses are their analysis (the study file) and their own login
+  details (their profile).
+- **No algorithm changes in this phase.** Don't touch `algorithms/*/` code, params or
+  output shapes, and don't touch `packages/v6core/` beyond what the runner strictly
+  needs. Algorithm gaps found along the way are written down under "Algorithm gaps
+  noticed (not for this phase)" below, not fixed.
+- **No UI, no algorithm store.** Still the deliberate scope decision recorded in
+  AGENTS.md §5/§9.4; the user confirmed it again this session.
+- **Audience is small:** MDW internally plus a few researchers we work with directly.
+  Choose the simplest thing that works for them over infrastructure for a wide public.
+  The "Don't build" list below is a deliberate consequence of that, not an oversight.
+
+### How researchers run algorithms today (the thing we're replacing)
+
+Look at the user's sibling repo **`ideal4omop-poc`** (mdw-nl org; local checkout at
+`/home/dev/source/public/work/ideal4omop-poc`), folder **`real-network/`**, for a
+real, working example of how the user runs algorithms against a live, encrypted, 2FA
+collaboration today:
+
+- `config.py` (committed as `config.example.py`): server URL/port/API path,
+  collaboration, initiating org, `PRIVATE_KEY_PATH`, `ORGANIZATIONS`, `DATABASE_LABEL`,
+  credentials read from env vars that are `source`d from a file *outside* the repo,
+  plus helpers `setup_user_encryption()`, `prompt_mfa_code()` and `pad_input()`.
+- One script per algorithm (e.g. `fed_statistics.py`): hard-coded parameters, an
+  image pinned by digest that the user has to update by hand ("re-pull and update
+  IMAGE_DIGEST"), a hand-rolled `client.task.create()`, and a bare
+  `wait_for_results()`.
+
+Every piece of that has a new home:
+
+| `ideal4omop-poc/real-network` | New home |
+|---|---|
+| `SERVER_URL`, `SERVER_PORT`, `API_PATH` | profile file |
+| `COLLABORATION_NAME`, `INITIATING_ORG`, `DATABASE_LABEL` | profile file (a study file may override) |
+| `PRIVATE_KEY_PATH` | profile file, **path only** |
+| `USERNAME` | profile file |
+| `PASSWORD` | OS keychain, or asked every run, or `V6RUN_<NAME>_PASSWORD` |
+| `ORGANIZATIONS` | study file (it changes the results, so it belongs with the analysis) |
+| `SUPPRESS_KEY` | dropped: the new algorithms don't do request-keyed suppression (AGENTS.md §8.4) |
+| `prompt_mfa_code()` | runner, asked only when the server needs a code |
+| `setup_user_encryption()` | runner (`_setup_encryption`), plus the new key-mismatch guard |
+| `pad_input()` | runner, already done (`v6core.task_input.build_task_input`) |
+| per-algorithm script + hard-coded params | study file made by `v6run new` |
+| hand-updated `IMAGE_DIGEST` | `images.lock` shipped inside the runner (see below) |
+| `wait_for_results()` | already replaced by the runner's bounded wait |
+
+Don't copy that repo's code; it's the "before" picture. Do copy its lessons, which
+are already written down under "Runner / real-network gotchas" further below.
+
+### Target researcher experience
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh              # once; Windows has a PowerShell one-liner
+uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v1.0.0#subdirectory=runner"
+v6run init                                                   # once: writes the profile, stores the password
+v6run new logistic_regression -o study.yaml                  # template with every parameter explained
+v6run run study.yaml                                         # asks for a 2FA code if the server wants one
+```
+
+Profile, written by `v6run init` (no secrets in it):
+
+```yaml
+# ~/.config/v6run/profiles.yaml   (use platformdirs.user_config_dir("v6run"); chmod 600)
+myproject:
+  server_url: https://<server>
+  port: 443
+  api_path: /api
+  collaboration: <collaboration>
+  initiating_org: <org>
+  database_label: <label>
+  username: <user>
+  private_key_path: ~/.config/v6run/keys/<org>.pem   # path only, never the key itself
+  password_storage: keychain                          # or: prompt
+```
+
+Study file (shareable; contains nothing personal or secret):
+
+```yaml
+study_format: 1
+profile: myproject
+algorithm: logistic_regression
+version: 0.2.0
+output: results/logreg
+params:
+  outcome_col: vital_status
+  outcome_representation: {mode: equals, positive_value: "dead"}
+  predictor_cols: [age, bmi]
+```
+
+### Decisions: do this
+
+1. **Install: `uv tool install` straight from a git tag.** No wheel, no PyPI. uv
+   downloads the right Python (the runner needs exactly 3.13) and resolves the repo's
+   workspace dependencies inside a git install. Researchers need `git` and `uv`. Tell
+   them "uv only": plain pip can't install the runner (see "Verified this session").
+2. **Bundle the algorithm packages into the runner.** Add all six algorithm packages
+   to `runner/pyproject.toml` `dependencies`, with `{ workspace = true }` entries
+   under `[tool.uv.sources]`, so a standalone install can validate studies. Tested
+   this session: install size stays the same, and `validate` works.
+3. **One release for the whole repo.** A repo tag `v<semver>` releases the runner
+   plus every image whose version changed. Images keep their own semver
+   (`ghcr.io/mdw-nl/mdw-v6-algorithms/<name>:<semver>`). The release produces
+   **`images.lock`** inside the runner package (algorithm → version → digest), so a
+   given runner version knows exactly which images it was released with.
+4. **The runner resolves the image, never the researcher.** The task is created with
+   `ghcr.io/mdw-nl/mdw-v6-algorithms/<name>@sha256:<digest>` taken from `images.lock`.
+   The study's `image:` override stays, for dev images only
+   (`.../dev/<name>:sha-<short-sha>`), with a loud warning that it's unreleased.
+   Also fix the current fallback in `runner/v6run/runstudy.py`
+   (`f"{study.algorithm}:{study.version}"`), which has no registry prefix and would
+   make a real node try to pull from Docker Hub.
+5. **Version mismatch fails with a helpful message.** If the study asks for a version
+   that isn't the one in this runner's `images.lock`, refuse, and print the exact
+   command to run it with the runner release that has it:
+   `uvx --from "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<X>#subdirectory=runner" v6run run study.yaml`.
+   That guarantees a study is always validated against the parameter rules of the
+   image that actually runs.
+6. **Updates are announced, never applied silently.** Never rewrite a researcher's
+   study file automatically, and never move a study to a newer image on its own.
+   Reason: rerunning the same file must give the same numbers, and a major version
+   can rename parameters. If a newer runner release exists, say so and print the
+   install command. Bumping a study's version is the researcher's explicit choice.
+7. **Record everything needed to reproduce a run** in `result.json` and `summary.md`:
+   runner version, full image reference with digest, resolved params, `study_format`,
+   profile name (never login details) and the vantage6 server version.
+8. **Profile file plus `v6run init`.** Interactive. It writes the profile with `0600`
+   permissions, stores the password, then (optionally) does a test login, including
+   the key check below. Keep the existing `V6RUN_<NAME>_*` env vars working as
+   overrides (CI, the `dev` profile, automated runs). Keep "no built-in defaults for a
+   non-`dev` profile". Add `v6run logout <profile>` to remove the stored password.
+9. **Passwords in the OS keychain** via the `keyring` package: macOS Keychain, Windows
+   Credential Manager, Secret Service/KWallet on Linux. Key the entry as service
+   `v6run`, username `<profile>:<username>`. **Refuse plaintext or "fail" backends**
+   (`keyrings.alt` file backends, `keyring.backends.fail.Keyring`, a chainer with no
+   usable backend). On a headless Linux box with no keychain, fall back to asking
+   every run, or to `V6RUN_<NAME>_PASSWORD`, never to a file. `password_storage:
+   prompt` is offered in `init` as the most secure option.
+10. **Key-mismatch guard (the most important safety item).** Verified this session in
+    `vantage6-client==4.14.0`, `vantage6/common/client/client_base.py`
+    `setup_encryption()`: it **uploads the local public key whenever it doesn't match
+    the organization's key on the server, and also when the server has no key at all**.
+    For a researcher pointing at the wrong file, that overwrites the organization's
+    key and the node can no longer decrypt tasks. Before calling `setup_encryption()`,
+    the runner must:
+    - fetch `organization/<whoami.organization_id>` and read `public_key`;
+    - build `vantage6.common.encryption.RSACryptor(path)` and call
+      `verify_public_key(public_key)`;
+    - **abort** with a clear error, before any upload can happen, if the key doesn't
+      match **or** the server has no public key. The message should say "ask your
+      node admin for the organization's existing private key; never generate a new
+      one."
+
+    Unit-test it with a fake client (match, mismatch, server-has-no-key, missing file).
+    Also warn if the key file is readable by group or others.
+11. **Ask for the 2FA code only when needed.** Replace the `--mfa` flag: try to log in
+    without a code, and ask for one when the server says it's required. Check the
+    exact server response on a real 2FA account, or enable 2FA for a test user on the
+    dev network. Don't guess the message text.
+12. **`v6run new <algorithm>`** generates a study template from the same params model
+    the runner validates with. Required fields are shown empty, each with its
+    description as a comment; optional fields are commented out with their defaults.
+    The version is pre-filled from `images.lock`. Also implement `v6run list`
+    (algorithms and versions from `images.lock`), which is currently a stub.
+13. **Study file gets `study_format: 1`**, so the runner can still read old files after
+    the format changes. `collaboration` and `initiating_org` move to the profile but
+    stay allowed in a study file as overrides.
+14. **Release safety:**
+    - Turn on GitHub **immutable releases** (repo or org Settings → Releases) before
+      the first runner release. Tags and assets are then locked. Create the release as
+      a draft, attach everything, then publish (`gh release create` does this), or the
+      upload gets rejected.
+    - The release workflow **refuses to push an image tag that already exists**. GHCR
+      itself allows overwriting tags.
+    - **Never delete a released image**, even a buggy one: published results must stay
+      reproducible. Say "don't use version X, because …" in the changelog instead.
+    - Keep dev images under `dev/<name>` (separate packages), so cleaning up dev
+      images can never touch release packages.
+    - Released packages must stay **public**; the workflow checks an anonymous pull, as
+      AGENTS.md §11.1 already requires.
+    - Each image's CHANGELOG entry gets an explicit **"Results change: yes/no"** line.
+      Researchers care about that more than about the API.
+
+### Decisions: don't build this (and why)
+
+Small audience, so the cost isn't worth it. Revisit only if one of the triggers below
+happens.
+
+- **No wheel and no PyPI package.** Installing from the git tag with uv works.
+  *Revisit if* outside researchers can't install `git` or `uv`. Then add a
+  self-contained wheel (runner plus `v6core` bundled) as a release asset.
+- **No `catalog.json` downloaded at run time, no JSON Schema export, no offline
+  catalog cache.** `images.lock` inside the runner plus the bundled params models do
+  the same job. *Revisit if* images need to be released much more often than the
+  runner.
+- **No yanking machinery.** A changelog note is enough for this group.
+- **No test matrix of every old image version against every new runner.** A runner
+  release only claims to support the images in its own `images.lock`.
+- **No automatic digest updates in study files, and no automatic version bumps** (see
+  "do" 6).
+- **No credentials in study files, ever.** `Study` already has `extra="forbid"`, so a
+  `password:` key is rejected; keep it that way.
+- **Never generate a new encryption key in the runner**, not even as a convenience
+  for a first-time user.
+- **No UI or algorithm store** (see above).
+
+### Verified this session (so you don't have to re-check)
+
+- `uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@main#subdirectory=runner"`
+  **works**: about 6 seconds, 96 packages, 278 MB. uv resolves `v6core = { workspace =
+  true }` inside a git install.
+- The same with **plain pip fails**: `No matching distribution found for v6core`.
+  Neither `v6core` nor `v6run` exists on PyPI (both returned 404 on 2026-12-17). That's
+  also a **name-squatting risk**: if someone registers `v6core` on PyPI, a pip install
+  would pull their code. Hence "uv only" in the docs.
+- A standalone-installed runner **can't validate any study**: `Could not import
+  'logistic_regression.params'`. Importing `<algorithm>.params` runs the package's
+  `__init__`, which imports `entrypoints` and with it vantage6-algorithm-tools, pandas
+  and scipy. So the whole algorithm package must be installed, not just a params file.
+- **Fix tested** (in a scratch copy, not committed): adding the six algorithm packages
+  to `runner/pyproject.toml` dependencies plus workspace sources, then `uv tool
+  install ./runner`. `v6run validate` passed on the `logistic_regression`,
+  `descriptive_statistics` and `cox_regression` example studies; install size was
+  unchanged (278 MB, since `v6core` already pulls in pandas/scipy).
+- `setup_encryption()` upload behaviour: see "do" 10.
+- **Not verified:** which image tags actually exist on GHCR. The user says images are
+  released, but this repo has no release tags and no `release.yml`, and ghcr.io wasn't
+  reachable from the sandbox. Check the packages page
+  (`https://github.com/orgs/mdw-nl/packages?repo_name=mdw-v6-algorithms`) before
+  building `images.lock`, and get the real digests from the registry, not from memory.
+
+### Work items, in order
+
+Each is its own PR. Keep `make lint` and `make test` green, and add tests for every
+new runner behaviour. The runner has no algorithm logic, so a fake client is enough
+for most tests.
+
+**Items 0-3 done this session (2026-12-17), verified with `make lint`/`make test`
+equivalents (`ruff format --check`, `ruff check`, `ty check`, `pytest` -- all run from
+a `UV_PROJECT_ENVIRONMENT` pointed outside the repo, not `.venv`, to avoid the
+shared-sandbox `.venv` trap below). 448 tests pass (up from 371).**
+
+0. ~~Update AGENTS.md~~ **Done.** §9.4/§9.5/§11/§11.1 now describe uv-only install,
+   the profile file, `study_format`, and the one-repo-tag release design.
+1. ~~Runner depends on the algorithm packages~~ **Done**
+   (`runner/pyproject.toml` dependencies + `[tool.uv.sources]`). Re-verified end to
+   end this session, not just in a scratch copy: a real standalone `uv tool install
+   ./runner` (redirected `UV_TOOL_DIR`, nothing from the workspace on `PATH`)
+   successfully validated `logistic_regression_admm`/`cox_regression`/`kaplan_meier`
+   example studies, 308 MB installed.
+2. ~~Profile file, `v6run init`, keychain, `logout`, 2FA only when needed~~ **Done.**
+   New `v6run/profiles.py` (profile file + env-var overrides, unchanged precedence
+   and the `dev` zero-setup defaults), `v6run/keychain.py` (keyring wrapper, refuses
+   a plaintext/"fail" backend), `v6run/init_cmd.py` (`v6run init`/`v6run logout`,
+   with an optional test-login reusing `runstudy`'s own auth/encryption-guard/lookup
+   helpers). 2FA: confirmed the *exact* server behaviour by reading
+   `vantage6-server/vantage6/server/resource/token.py` directly (local checkout at
+   `/home/dev/source/public/work/vantage6`), not guessed -- missing code: HTTP 200,
+   `{"msg": "Please include your two-factor authentication code"}`, which
+   `ClientBase.authenticate` turns into a plain `Exception` with that exact text (no
+   `access_token` in the body); wrong code: HTTP 401, generic
+   `AuthenticationException`; 2FA enabled but never set up: HTTP 200 with `qr_uri`,
+   silently returns `False`/no token, no exception at all -- `_authenticate` in
+   `runstudy.py` handles all three. `--mfa` flag removed; `--mfa-code` added for a
+   pre-supplied code.
+3. ~~Key-mismatch guard~~ **Done**
+   (`runstudy._verify_registered_key_matches`, called from `_setup_encryption` before
+   the real `client.setup_encryption()`), confirmed against
+   `vantage6-common/vantage6/common/client/client_base.py` directly. Unit-tested
+   with real RSA keypairs (match / mismatch / server-has-no-key), plus a group/
+   other-readable-key-file warning.
+   - **New finding, not in AGENTS.md/HANDOFF before this session:**
+     `vantage6.common.encryption.RSACryptor` is a **process-wide singleton**
+     (`vantage6.common.Singleton`, confirmed by reading `vantage6/common/__init__.py`
+     -- `Singleton.__call__` returns the cached instance for a class, ignoring
+     constructor args, after the first call). A second `RSACryptor(other_path)` in
+     the same process silently keeps the *first* call's key -- a real hazard for the
+     Python API (AGENTS.md §9.4: a notebook or script calling `run()` more than once
+     for a different profile/organization in one process would silently verify
+     against the wrong key the second time). Worked around in `runstudy._fresh_cryptor`
+     (resets `Singleton._instances` before every `RSACryptor(...)` construction the
+     runner does) -- caught by a test that builds two different keys in one pytest
+     process, not by reasoning about it. If any new code constructs an `RSACryptor`
+     directly instead of through `_fresh_cryptor`, it will reintroduce this bug
+     silently; there's no type-level guard against it.
+   - `runner/README.md` patched for accuracy (profile file, no `--mfa`, key guard) --
+     **not** the full rewrite work item 7 asks for; that's still open.
+
+4. **Release workflow** (`release.yml`) and `images.lock`:
+   - **Trigger:** `workflow_dispatch` or a version bump merged to `main`. It runs
+     `lint`, `test` and the smoke tests, builds and pushes only images whose version
+     has no tag yet (fail if the tag exists), and checks anonymous pulls.
+   - **Lock and tag:** it writes the digests to `images.lock`, commits that, and
+     creates the immutable release `v<semver>` on that commit. The lock **must be in
+     the tagged commit**, because researchers install from the tag. If `main` is
+     protected against `GITHUB_TOKEN` pushes, open a PR with the lock and tag after
+     merge; decide with the user.
+   - **Package creation:** the first push of each release package (`<name>`, not
+     `dev/<name>`) may hit the same "brand-new package" GHCR 403 as the dev packages
+     did (see "Still unimplemented / open"). Check which packages already exist first.
+   - **Image labels:** add the OCI labels AGENTS.md §11 asks for (commit, image
+     version, `v6core` version, vantage6 version).
+   - Fix the image fallback ("do" 4).
+5. **Use `images.lock` in the runner**: digest-pinned task creation, the
+   version-mismatch message, the newer-release notice, run details in the results
+   ("do" 4–7), and `v6run list`.
+6. **`v6run new`** ("do" 12). `study_format` ("do" 13) is already done (part of item
+   2's `Study` model changes: `study_format: Literal[1] = 1`,
+   `collaboration`/`initiating_org` now optional overrides) -- `examples/studies/`
+   still uses the old shape (required `collaboration`/`initiating_org`, no
+   `study_format` field) and should be updated to the new one as part of this item.
+7. **Rewrite `README.md`** (and fold `runner/README.md` into it, or make the runner
+   README a short pointer). See the next section; this is a work item of its own, not
+   a cleanup at the end.
+8. **First real release:** tag `v1.0.0` (or whatever the user picks), then install it
+   on a clean machine with only `uv` and `git`, and run one study per algorithm
+   against the dev network from that install. The user's own real collaboration is
+   the final check, run by the user, not by an agent.
+
+### README rewrite (work item 7): what it must cover
+
+Write it for the researcher first. Short sections, real commands, no internal design
+history (that stays in AGENTS.md and here). Suggested outline:
+
+1. **What this is** in three sentences, and the **list of algorithms**. Fix the stale
+   table: it still says `kaplan_meier` and `cox_regression` are "not yet ported".
+   Give each algorithm one line on what it does and link its README for parameters.
+2. **Install:** uv (macOS/Linux and Windows commands), the `uv tool install` line,
+   how to upgrade, how to run an older release once with `uvx`, and "use uv, not pip,
+   and why".
+3. **One-time setup: `v6run init`**: what it asks, where the profile lives on each
+   OS, and what's in it (and what isn't).
+4. **Running a study:** `v6run new`, the study file explained field by field,
+   `validate`, `run`, and what's in the results folder (including how to read
+   `partial` and the participation table).
+5. **Security: passwords, keys and 2FA.** The most important section; write it
+   carefully and plainly:
+   - **What is stored where:** the profile has no secrets; the password goes in the
+     OS keychain (or is asked every run); the private key stays a file the profile
+     only points to; nothing secret ever goes in a study file or a results folder.
+   - **Never put credentials, keys or env files inside a project or repository
+     folder.** Include the reason from the `ideal4omop-poc` incident: editor and agent
+     file watchers can expose a file's content the moment it's saved, whatever the
+     permissions. Use `~/.config/v6run/` (or the OS equivalent `init` prints).
+   - **Keychain:** what it protects against (files being copied, shared, committed or
+     backed up) and what it doesn't (malware running as you). Recommend
+     `password_storage: prompt` on shared machines; explain the
+     `V6RUN_<NAME>_PASSWORD` env var for automation (set it from a `chmod 600` file
+     outside any project folder, never type it into shell history).
+   - **The private key, step by step:**
+     - why every researcher needs their organisation's *existing* key (vantage6 4.x
+       keys belong to the organisation);
+     - get it from your node admin over a secure channel, never by plain email or chat;
+     - store it in `~/.config/v6run/keys/`, then `chmod 600` (the Windows equivalent
+       with `icacls`);
+     - **never generate a new key**;
+     - what the key-mismatch error means and what to do (stop, ask your node admin);
+     - what to do if a laptop is lost (tell the node admin; the organisation's key
+       may need rotating, which also means updating the node).
+   - **2FA:** strongly recommended for every researcher account; the runner asks
+     for the code when needed.
+   - **Logging out and removing credentials:** `v6run logout`, deleting the key file.
+   - **What results contain:** aggregates only, by design (link AGENTS.md §8), but
+     treat results folders as project data anyway.
+6. **Versions and reproducibility:** semver per image, what "Results change" in a
+   changelog means, why the runner never upgrades a study silently, how to rerun an
+   old study exactly, and that released images are never deleted.
+7. **For node admins:** the one setting needed (`allowed_algorithms:
+   ["^ghcr\.io/mdw-nl/mdw-v6-algorithms/.*"]`, only if the node restricts images),
+   attaching the dataset under the agreed database label, and how to hand the
+   organisation key to researchers safely.
+8. **Troubleshooting:** missing columns or non-numeric columns (error codes),
+   `partial` results, timeouts from organisations with no running node, the
+   key-mismatch error, a wrong version for this runner, 2FA problems.
+9. **For developers:** a short pointer to AGENTS.md, this file, `make` targets and
+   the dev network.
+
+Use only placeholders (`https://<server>`, `<org>`) in examples: the repo is public, so
+no real server URLs, organisation or collaboration names (AGENTS.md §11.1).
+
+### Algorithm gaps noticed (not for this phase)
+
+From comparing the user's `fed_statistics.py` with `descriptive_statistics`. Record
+only; don't build these now:
+
+- **No `quantiles` statistic.** The user's current script uses it.
+- **No secondary suppression.** Primitives exist in `v6core.privacy`, but it's not
+  wired in; see "Still unimplemented / open".
+- **No date handling.** Date columns only support `nrows`/`nans`/`counts`, the same
+  as in the old algorithm.
+- **No categorical predictors in the regressions** (AGENTS.md §3.3 categorical
+  encoding isn't built).
+
+## Where things stand (algorithm-porting phase, finished)
 
 - **`kaplan_meier` is ported, the first algorithm on the new `v6core.survival`
   module.** Validated live against both dev-network scenarios (`make smoke
@@ -233,6 +635,9 @@ this round so you don't have to re-discover them.
   that way — `make lint` before every commit.
 
 ## Suggested next step
+
+**Superseded: follow "Current phase" at the top of this file**, starting with its
+work item 0. What follows is kept as the record of the finished porting phase.
 
 **AGENTS.md §14's legacy-porting list is now fully closed out** — all five items are
 done:
@@ -496,7 +901,10 @@ what's already built:
 
 A real vantage6 deployment has requirements the dev network doesn't, because the dev
 network is deliberately unencrypted and has no 2FA. If you're about to point `v6run` at
-anything other than the dev network, check these:
+anything other than the dev network, check these. (The current phase changes some of
+the mechanics below: profile file instead of env vars only, 2FA asked when needed
+instead of `--mfa`, plus a hard key-mismatch guard. See "Current phase" at the top.
+The underlying lessons stay true.)
 
 - **Encryption is implemented but never exercised against a real encrypted
   collaboration.** `v6run.runstudy._setup_encryption` reuses `profile.private_key_path`
@@ -563,12 +971,20 @@ anything other than the dev network, check these:
 - **`to_jsonsafe()` must check `value is pd.NA or value is pd.NaT` before
   `np.isscalar`/`pd.isna`** — the wrong order lets `pd.NA` slip through unconverted.
 - **Server 500s on task creation whenever the encrypted input's length is a multiple
-  of 3** — a real upstream bug (vantage6 server 4.2.0–4.16.0 and current `main`),
-  confirmed on our real network (`average` works with a 79-byte input, 500s with an
-  84-byte one). Every task-creation call site now builds its input through
+  of 3** — a real upstream bug, filed and root-caused precisely: it's a Python
+  stdlib `base64` behaviour change (3.13.13+/3.14.4+ decode non-alphabet characters
+  like `$`/`=` instead of stopping at the first padding), hitting vantage6's
+  `_check_input_encryption` the moment a server image's Python is new enough — which
+  is why this only showed up starting at 4.16.0 (base image bump to
+  `python:3.13-slim-bookworm`, vantage6 PR #2772), not earlier 4.x versions on Python
+  3.10. A per-part `validate=True` decode fix is in progress upstream, not shipped
+  yet. Confirmed on our real network (`average` works with a 79-byte input, 500s with
+  an 84-byte one). Every task-creation call site now builds its input through
   `v6core.task_input.build_task_input` instead of a bare `{"method", "kwargs"}` dict —
-  see AGENTS.md §7.5 for the root cause and exactly how/when to remove the workaround.
-  Don't hand-roll a new `task.create()` call site without it.
+  the same padding trick `ideal4omop-poc/real-network/config.example.py`'s
+  `pad_input()` uses. See AGENTS.md §7.5 for the full mechanism and exactly how/when
+  to remove the workaround (once the upstream per-part decode fix ships). Don't
+  hand-roll a new `task.create()` call site without it.
 - **Superseded this session, no longer a trap:** the algorithm store used to not run
   in the dev network because MDW's `ghcr.io` mirror has no `algorithm-store` image and
   `harbor2.vantage6.ai` is unreachable from this sandbox (DNS failure). That's moot
@@ -585,7 +1001,12 @@ anything other than the dev network, check these:
   create that package — not a workflow bug each time, just an expected one-time
   step per algorithm, not yet done for anything but `descriptive_statistics`.
   `release.yml` (the tag-triggered, semver, immutable-release counterpart) is a
-  separate, higher-stakes piece not started yet.
+  separate, higher-stakes piece not started yet. It's now work item 4 of the
+  current phase, with a different shape from AGENTS.md §11.1's original design:
+  one repo tag plus `images.lock`, not per-image tags. The same 403 may hit the
+  first push of each *release* package too.
+- **Researcher-facing runner work** (profile file, keychain, key-mismatch guard,
+  `images.lock`, `v6run new`/`list`, README rewrite): see "Current phase" at the top.
 - Secondary/deterministic-noise suppression in `descriptive_statistics` has primitives
   in `v6core.privacy` (`deterministic_pick`, `safe_log`) but isn't wired in — intentional
   for the first version, documented in the algorithm's own README.
@@ -606,7 +1027,10 @@ anything other than the dev network, check these:
   relevant prior art for the corresponding analysis.
 - `/home/dev/source/public/work/datavalgen` and `datavalgen-model-example` — the
   synthetic-data generation library this repo's `datavalgen/schemas/` plugs into.
-- `/home/dev/source/public/work/ideal4omop-poc/real-network` — real (non-demo) vantage6
+- `/home/dev/source/public/work/ideal4omop-poc/real-network` — **how the user runs
+  algorithms today** (`config.example.py` plus one script per algorithm, e.g.
+  `fed_statistics.py`); the "before" picture for the current phase, mapped item by
+  item in "Current phase" at the top. Real (non-demo) vantage6
   deployment scripts; read its README before assuming `v6run` works unmodified against
   any real collaboration — it's where the encryption/MFA/credentials findings in the
   section above came from, and it also has porting-relevant notes for `kaplan_meier`/

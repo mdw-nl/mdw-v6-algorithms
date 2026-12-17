@@ -367,31 +367,56 @@ the workaround once the bug is fixed upstream.
   `v6core/orchestration.py` for the full detail. No known fix version yet; revisit if
   a newer node image is adopted.
 - **Server 500s on task creation when the encrypted input's length is a multiple of
-  3.** vantage6 server 4.2.0 through 4.16.0 (and current `main`, in
-  `task_post_base.py`) checks whether task input is encrypted in
-  `_check_input_encryption` (`vantage6/server/resource/task.py`) by running a single
-  `base64.b64decode()` over the whole `b64(org key)$b64(IV)$b64(AES-CTR ciphertext)`
-  string. Python's lenient decoder tolerates the `$` separators and the padding in the
-  middle, so with our 4096-bit organization keys the overall base64 character count is
-  invalid *exactly* when the ciphertext length is a multiple of 3. AES-CTR preserves
-  length, so that's exactly when `len(json.dumps(input_).encode())` is a multiple of
-  3. The resulting `binascii.Error` isn't caught server-side (only
-  `UnicodeDecodeError` is), so the request 500s with "An unexpected error occurred on
-  the server!". This only hits encrypted collaborations with no blob store configured
-  -- our setup. Confirmed on our real network: `average` with column `"weight"`
-  (79-byte input) works; the same task with `"charlson_ci"` (84 bytes) 500s.
-  - **Workaround:** every task creation call (both in `v6core.orchestration.fan_out`
-    and in `runner/v6run/runstudy.py`) builds its input through
-    `v6core.task_input.build_task_input`, which pads a top-level `_pad` key until the
-    serialized length is no longer a multiple of 3. `_pad` is a sibling of `method`/
-    `kwargs`, never inside `kwargs` -- `wrap_algorithm` (vantage6-algorithm-tools
-    4.14.0, `wrap.py`) only reads `method`/`args`/`kwargs` and ignores it there, while
-    our param models' `extra="forbid"` (§9.1) would reject it if it leaked into
-    `kwargs`.
-  - **Remove this workaround** once the server is patched to catch `binascii.Error` in
-    `_check_input_encryption` (or to reject/accept more strictly instead of a bare
-    500) -- at that point `build_task_input` and its call sites can go back to a plain
-    `{"method": ..., "kwargs": ...}` dict.
+  3 -- filed upstream, root cause confirmed down to the exact Python stdlib behaviour
+  change that triggers it, fix in progress upstream (not shipped yet).**
+  `Tasks._check_input_encryption` (`vantage6/server/resource/task.py`, confirmed
+  against our own checkout of the vantage6 repo) runs `DummyCryptor().decrypt(input_)`
+  on every task input to decide whether it's encrypted; that decrypt path ultimately
+  calls a single, non-strict `base64.b64decode()` over the **whole**
+  `b64(org key)$b64(IV)$b64(AES-CTR ciphertext)` string, not each `$`-separated part on
+  its own. Whether that's harmless or a 500 **depends on the Python patch version
+  baked into the server image**, not just the vantage6 version:
+  - **Python < 3.13.13 (and 3.14.0-3.14.2):** `b64decode` stops at the first padding
+    sequence and silently ignores everything after it (e.g.
+    `b64decode(b"QQ==$QUJD") == b"A"`) -- no crash, just a wrong "is this readable"
+    verdict that happens to not matter here.
+  - **Python >= 3.13.13 (and >= 3.14.4):** `b64decode` instead skips non-alphabet
+    characters (`=`, `$`) and keeps decoding through all three parts as one stream.
+    Our key+IV always leave two base64 characters over, so the total is only valid
+    base64 if the ciphertext contributes two or three more -- i.e. whenever the
+    ciphertext length is a multiple of 3, decoding raises `binascii.Error: Invalid
+    base64-encoded string: number of data characters (N) cannot be 1 more than a
+    multiple of 4`. AES-CTR preserves length, so that's exactly when
+    `len(json.dumps(input_).encode())` is a multiple of 3. Only `UnicodeDecodeError`
+    is caught server-side, so this `binascii.Error` 500s with "An unexpected error
+    occurred on the server!".
+  - vantage6 4.16.0 moved the server's base image from `python:3.10-slim-bookworm` to
+    `python:3.13-slim-bookworm` (vantage6 PR #2772), which is why this only started
+    showing up there (and in 5.x) -- the `_check_input_encryption` code itself is
+    unchanged; it's the Python 3.13.13+/3.14.4+ `base64` behaviour change that turned
+    a silent wrong verdict into a crash. This only hits encrypted collaborations with
+    no blob store configured -- our setup. Confirmed on our real network: `average`
+    with column `"weight"` (79-byte input) works; the same task with `"charlson_ci"`
+    (84 bytes) 500s.
+  - **Upstream fix (in progress, not released):** decode each `$`-separated part on
+    its own with `validate=True`, instead of `b64decode()`-ing the joined string as
+    one. Once shipped, a mismatched/malformed input would cleanly fail
+    `_check_input_encryption` per-part instead of raising from an accidental
+    cross-part decode.
+  - **Workaround, still required until the upstream fix ships:** every task creation
+    call (both in `v6core.orchestration.fan_out` and in `runner/v6run/runstudy.py`)
+    builds its input through `v6core.task_input.build_task_input`, which pads a
+    top-level `_pad` key until the serialized length is no longer a multiple of 3.
+    `_pad` is a sibling of `method`/`kwargs`, never inside `kwargs` -- `wrap_algorithm`
+    (vantage6-algorithm-tools 4.14.0, `wrap.py`) only reads `method`/`args`/`kwargs`
+    and ignores it there, while our param models' `extra="forbid"` (§9.1) would reject
+    it if it leaked into `kwargs`. This is the same approach
+    `ideal4omop-poc/real-network/config.example.py`'s `pad_input()` uses against the
+    user's own real deployment -- don't reinvent a different padding scheme there or
+    anywhere else in this repo; reuse `build_task_input`.
+  - **Remove this workaround** once the server ships the `validate=True`, per-part
+    decode fix described above -- at that point `build_task_input` and its call sites
+    can go back to a plain `{"method": ..., "kwargs": ...}` dict.
 
 ---
 

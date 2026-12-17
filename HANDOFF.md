@@ -252,11 +252,14 @@ Each is its own PR. Keep `make lint` and `make test` green, and add tests for ev
 new runner behaviour. The runner has no algorithm logic, so a fake client is enough
 for most tests.
 
-**Items 0-3 and 6 done this session (2026-12-17), verified with `make lint`/`make
+**Items 0-3, 6 and 7 done this session (2026-12-17), verified with `make lint`/`make
 test` equivalents (`ruff format --check`, `ruff check`, `ty check`, `pytest` -- all
 run from a `UV_PROJECT_ENVIRONMENT` pointed outside the repo, not `.venv`, to avoid
-the shared-sandbox `.venv` trap below). 456 tests pass (up from 371). Committed as a
-sequence of small, independently-revertable commits, each kept green.**
+the shared-sandbox `.venv` trap below). 456 tests pass (up from 371) -- item 7 is
+docs-only, no test-count change. Committed as a sequence of small,
+independently-revertable commits, each kept green.** Still open: items 4/5 (release
+workflow + `images.lock`, blocked on real GHCR access) and 8 (first real release) --
+see "Still unimplemented / open" below.
 
 0. ~~Update AGENTS.md~~ **Done.** §9.4/§9.5/§11/§11.1 now describe uv-only install,
    the profile file, `study_format`, and the one-repo-tag release design.
@@ -338,9 +341,22 @@ sequence of small, independently-revertable commits, each kept green.**
    new shape: `study_format: 1` added, `collaboration`/`initiating_org` dropped now
    that the `dev` profile defaults them (`mdw-dev`/`alpha`, matching
    `dev-network/README.md` -- new `_DEV_DEFAULTS` entries in `profiles.py`).
-7. **Rewrite `README.md`** (and fold `runner/README.md` into it, or make the runner
-   README a short pointer). See the next section; this is a work item of its own, not
-   a cleanup at the end.
+7. ~~**Rewrite `README.md`**~~ **Done.** Follows the outline below: what this is +
+   algorithm list (stale "not yet ported" table gone), install (uv, upgrade, `uvx`
+   for an older release), `v6run init`, running a study field-by-field, a full
+   Security section, versions/reproducibility (framed as the intended model pending
+   item 4/5's release pipeline, not claimed as already built -- caught by the
+   advisor, not first-pass writing: an earlier draft claimed the runner already
+   records an image digest and prints a version-mismatch install command, neither of
+   which exists yet), node admins, troubleshooting, and a short "For developers"
+   pointer. `runner/README.md` is now a short pointer to it (Python API usage and
+   the env-var override table stay there, since those are developer/CI-facing, not
+   researcher-facing). Along the way, found and fixed a real pre-existing bug: the
+   `allowed_algorithms` YAML snippet in this file and AGENTS.md used a double-quoted
+   string with a single backslash (`"^ghcr\.io/..."`), which is **invalid YAML**
+   (confirmed with PyYAML: "found unknown escape character") -- fixed to
+   single-quoted (`'^ghcr\.io/...'`) everywhere it appeared; never caught before
+   because none of these three files are ever actually parsed as YAML.
 8. **First real release:** tag `v1.0.0` (or whatever the user picks), then install it
    on a clean machine with only `uv` and `git`, and run one study per algorithm
    against the dev network from that install. The user's own real collaboration is
@@ -395,9 +411,10 @@ history (that stays in AGENTS.md and here). Suggested outline:
    changelog means, why the runner never upgrades a study silently, how to rerun an
    old study exactly, and that released images are never deleted.
 7. **For node admins:** the one setting needed (`allowed_algorithms:
-   ["^ghcr\.io/mdw-nl/mdw-v6-algorithms/.*"]`, only if the node restricts images),
-   attaching the dataset under the agreed database label, and how to hand the
-   organisation key to researchers safely.
+   ['^ghcr\.io/mdw-nl/mdw-v6-algorithms/.*']` -- single-quoted; the double-quoted
+   form in this bullet before this session was invalid YAML, see AGENTS.md §11.1),
+   only if the node restricts images, attaching the dataset under the agreed
+   database label, and how to hand the organisation key to researchers safely.
 8. **Troubleshooting:** missing columns or non-numeric columns (error codes),
    `partial` results, timeouts from organisations with no running node, the
    key-mismatch error, a wrong version for this runner, 2FA problems.

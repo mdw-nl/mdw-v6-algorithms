@@ -328,10 +328,28 @@ below.
      build-metadata (`+...`) suffix. Also removed an unused `astral-sh/setup-uv@v4`
      step from the `publish` job, found while re-auditing the whole file after this
      failure -- nothing in that job actually needs `uv` (plain `python3`/`docker`/
-     `git`/`gh` throughout). **Re-run `workflow_dispatch` with the same
-     `0.0.1-test` after this fix lands on `main`** -- `release-plan`/`lint-and-test`/
-     `smoke`/`publish` are still completely unexercised against the real workflow
-     environment (only `validate-version`'s first step has actually run so far).
+     `git`/`gh` throughout).
+   - **Second real run: `validate-version`/`release-plan`/`lint-and-test`/all six
+     `smoke` jobs all passed live. `publish` failed at the first `docker push`**
+     (`ghcr.io/mdw-nl/mdw-v6-algorithms/cox_regression:0.1.0` -- the alphabetically
+     first algorithm, consistent with this being the very first push to this
+     specific GHCR package path ever). **The real registry error is still unknown**
+     -- `build_and_push` used `subprocess.run(..., check=True, capture_output=True)`
+     for the push, and `CalledProcessError`'s default traceback shows only the exit
+     code, not the captured stdout/stderr that would have had the actual reason.
+     **Fixed**: no longer `check=True`; the function now checks the return code
+     itself and raises with both streams included. **Not yet confirmed, but the
+     strong prior from this repo's own history (same symptom, same first-push-ever
+     shape): this is likely the same "brand-new GHCR package" 403**
+     `dev-images.yml`'s `dev/<name>` packages hit, needing a one-time manual
+     authenticated push to create the package before `GITHUB_TOKEN` can push to it.
+     If so, each of the six real (non-`dev/`) packages likely needs that same
+     one-time bootstrap before a release can succeed -- check which ones already
+     exist (if any) before assuming all six need it. **Re-run `workflow_dispatch`
+     with the same `0.0.1-test` after this fix lands on `main`** -- this time the
+     actual registry error will be visible in the log, confirming or ruling out the
+     403 theory. `release-plan`/`lint-and-test`/`smoke` have now all been verified
+     live; only `publish` past the first `docker push` remains unexercised.
    - **Trigger: manual `workflow_dispatch` with a `version` input, not a push-based
      auto-trigger.** Decided this session, a simplification from the original plan
      above -- auto-triggering off "a version bump merged to main" needs a

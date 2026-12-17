@@ -1,0 +1,7 @@
+- Penalty terms like L1 or L2 ridge
+- Add guard rails for missing data
+- A way to easily run the algorithms on networks
+- For algorithms to specify multiple different column names for a variable. So that a if two hospitals with different names for the same variable actually works. (Do this in v6core.spec, before filters, so every algorithm gets it for free. Without it, any multi-site study with messy data hits a wall.)
+- Log-rank test. Your planned kaplan_meier already collects per-bin risk and event counts by group, and the log-rank statistic follows directly from those. Almost every survival paper reports KM curves together with a log-rank p-value, so you could make it an option in kaplan_meier (compare_groups: true) rather than a separate image.
+- Ordinal logistic and negative binomial (new GLM families)
+- PCA?

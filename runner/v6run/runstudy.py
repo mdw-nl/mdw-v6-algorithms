@@ -18,6 +18,12 @@ from vantage6.common.encryption import RSACryptor
 from vantage6.common.task_status import TaskStatus, has_task_finished
 
 from v6core.task_input import build_task_input
+from v6run.images_lock import (
+    ImagesLockError,
+    check_for_newer_release,
+    load_images_lock,
+    resolve_image_reference,
+)
 from v6run.profiles import resolve_profile
 from v6run.reporting import print_summary, write_summary_md
 from v6run.study import Study
@@ -263,11 +269,28 @@ def run(
             f"'{study.profile}' (re-run `v6run init`)."
         )
 
+    images_lock = load_images_lock()
+    if study.image:
+        print(f"Warning: using unreleased image override '{study.image}' instead of a published release.")
+        image = study.image
+    elif images_lock is None:
+        raise RunnerError(
+            "No images.lock is bundled with this runner (no release has happened yet, or this "
+            "is a dev/workspace install) -- set the study's 'image:' field explicitly (dev/"
+            "testing only), or install a released version of this runner."
+        )
+    else:
+        try:
+            image = resolve_image_reference(images_lock, study.algorithm, study.version)
+        except ImagesLockError as exc:
+            raise RunnerError(str(exc)) from exc
+
     client = Client(profile.server_url, profile.port, profile.api_path, log_level="warn")
     _authenticate(
         client, profile.username, profile.password, initial_mfa_code=mfa_code, prompt_mfa=_prompt_mfa_code
     )
     _setup_encryption(client, profile.private_key_path)
+    vantage6_server_version = client.util.get_server_version().get("version")
 
     collaborations = client.collaboration.list()["data"]
     collaboration_id = _lookup_id(collaborations, collaboration_name, "Collaboration")
@@ -275,8 +298,6 @@ def run(
 
     organizations = client.organization.list()["data"]
     initiating_org_id = _lookup_id(organizations, initiating_org_name, "Organization")
-
-    image = study.image or f"{study.algorithm}:{study.version}"
 
     try:
         kwargs = study.effective_params()
@@ -315,9 +336,28 @@ def run(
     resolved_out_dir = Path(out_dir or study.output)
     resolved_out_dir.mkdir(parents=True, exist_ok=True)
     (resolved_out_dir / "result.json").write_text(json.dumps(envelope, indent=2))
-    (resolved_out_dir / "params.json").write_text(json.dumps(study.params, indent=2))
+    # The resolved kwargs actually sent (organizations merged in, AGENTS.md §9.5),
+    # not the raw study.params -- those can differ whenever a study sets the
+    # top-level organizations field, and "what was actually sent" should mean that.
+    (resolved_out_dir / "params.json").write_text(json.dumps(kwargs, indent=2))
+    (resolved_out_dir / "run_info.json").write_text(
+        json.dumps(
+            {
+                "runner_version": images_lock.repo_tag if images_lock else None,
+                "image": image,
+                "study_format": study.study_format,
+                "profile": profile.name,
+                "vantage6_server_version": vantage6_server_version,
+            },
+            indent=2,
+        )
+    )
 
     write_summary_md(envelope, resolved_out_dir / "summary.md")
     print_summary(envelope)
+
+    newer_release_notice = check_for_newer_release(images_lock)
+    if newer_release_notice:
+        print(newer_release_notice)
 
     return RunResult(study=study, task_id=task_id, envelope=envelope, out_dir=resolved_out_dir)

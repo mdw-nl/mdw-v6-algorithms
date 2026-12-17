@@ -4,6 +4,7 @@
 import argparse
 import sys
 
+from v6run.images_lock import load_images_lock
 from v6run.init_cmd import run_init, run_logout
 from v6run.new_cmd import run_new
 from v6run.runstudy import RunnerError, run
@@ -44,7 +45,18 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_list(_args: argparse.Namespace) -> int:
-    print("`v6run list` is not implemented yet.")
+    lock = load_images_lock()
+    if lock is None:
+        print(
+            "No images.lock is bundled with this runner (no release has happened yet, or "
+            "this is a dev/workspace install).",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"Images known to this runner ({lock.repo_tag or 'unknown release'}):")
+    for name in sorted(lock.images):
+        entry = lock.images[name]
+        print(f"  {name}  {entry['version']}  {entry['digest']}")
     return 0
 
 
@@ -95,7 +107,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run_parser.set_defaults(func=_cmd_run)
 
-    list_parser = subparsers.add_parser("list", help="(not implemented yet)")
+    list_parser = subparsers.add_parser("list", help="List algorithms and versions known to this runner.")
     list_parser.set_defaults(func=_cmd_list)
 
     return parser

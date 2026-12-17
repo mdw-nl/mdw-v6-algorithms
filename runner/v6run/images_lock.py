@@ -1,0 +1,95 @@
+"""Resolves an algorithm+version to a published image reference, from the
+`images.lock` this runner release was built with (HANDOFF.md "current phase",
+'do' 4/5/6/7).
+
+Bundled as package data (`runner/v6run/images.lock`, written by
+`release/build_images_lock.py` and committed into the tagged release commit) --
+confirmed live: `hatchling` includes it in the wheel with zero extra packaging
+config, a real `uv tool install` from the `v0.0.1-test` tag has it at
+`site-packages/v6run/images.lock`. Absent entirely for a workspace/editable dev
+install (no release has ever happened in this checkout) -- callers must treat
+that as a normal case, not an error.
+"""
+
+import importlib.resources
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+
+#: This repo's own GHCR path (AGENTS.md §9.4: "This library is our own").
+GHCR_REPOSITORY = "ghcr.io/mdw-nl/mdw-v6-algorithms"
+RELEASES_URL = "https://github.com/mdw-nl/mdw-v6-algorithms/releases"
+_LATEST_RELEASE_API_URL = "https://api.github.com/repos/mdw-nl/mdw-v6-algorithms/releases/latest"
+
+
+class ImagesLockError(Exception):
+    """A study's algorithm+version can't be resolved against this runner's
+    images.lock -- unknown algorithm, or a version mismatch."""
+
+
+@dataclass(frozen=True, slots=True)
+class ImagesLock:
+    repo_tag: str | None
+    commit: str | None
+    images: dict[str, dict[str, str]]  # name -> {"version": ..., "digest": ...}
+
+
+def load_images_lock() -> ImagesLock | None:
+    """`None` if this runner has no bundled images.lock -- always true for a
+    workspace/editable dev install, since no release has happened in it yet."""
+    try:
+        text = importlib.resources.files("v6run").joinpath("images.lock").read_text()
+    except FileNotFoundError:
+        return None
+    data = json.loads(text)
+    return ImagesLock(repo_tag=data.get("repo_tag"), commit=data.get("commit"), images=data["images"])
+
+
+def resolve_image_reference(lock: ImagesLock, algorithm: str, version: str) -> str:
+    """`ghcr.io/.../<algorithm>@sha256:<digest>` for `algorithm`'s `version` in
+    `lock`, or raises `ImagesLockError` with a clear, actionable message.
+
+    Deliberately does not try to name the exact other runner release that has a
+    mismatched version: a single images.lock only ever records the versions
+    current as of *this* release, not a full history of every past one -- see
+    the error message's pointer to the releases page instead.
+    """
+    release_name = lock.repo_tag or "this runner release"
+    entry = lock.images.get(algorithm)
+    if entry is None:
+        raise ImagesLockError(f"{release_name} doesn't know about an algorithm named '{algorithm}' at all.")
+    if entry["version"] != version:
+        raise ImagesLockError(
+            f"{release_name} only knows '{algorithm}' version '{entry['version']}', but the "
+            f"study asks for '{version}'. If this is an older study you need to rerun exactly, "
+            f"check {RELEASES_URL} for the runner release that was current when it was written "
+            "-- its own images.lock will have this version. If you meant to use the current "
+            f"version, change the study's 'version' to '{entry['version']}'."
+        )
+    return f"{GHCR_REPOSITORY}/{algorithm}@{entry['digest']}"
+
+
+def check_for_newer_release(lock: ImagesLock | None, *, timeout_s: float = 2.0) -> str | None:
+    """A one-line notice if a newer runner release exists than the one this
+    process was installed from, or `None`. Advisory only -- never raises: no
+    internet, GitHub being unreachable, or a rate limit should all just silently
+    skip this, never block or fail an otherwise-successful run.
+    """
+    if lock is None or not lock.repo_tag:
+        return None
+    try:
+        request = urllib.request.Request(
+            _LATEST_RELEASE_API_URL, headers={"Accept": "application/vnd.github+json"}
+        )
+        with urllib.request.urlopen(request, timeout=timeout_s) as response:  # noqa: S310
+            latest_tag = json.loads(response.read())["tag_name"]
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
+        return None
+    if latest_tag and latest_tag != lock.repo_tag:
+        return (
+            f"A newer runner release exists ({latest_tag}, you have {lock.repo_tag}). To use it: "
+            f'uv tool install --force "git+https://github.com/mdw-nl/mdw-v6-algorithms@'
+            f'{latest_tag}#subdirectory=runner"'
+        )
+    return None

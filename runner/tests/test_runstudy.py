@@ -7,6 +7,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from v6run.images_lock import ImagesLock
 from v6run.runstudy import (
     RunnerError,
     _fresh_cryptor,
@@ -16,6 +17,23 @@ from v6run.runstudy import (
     _wait_for_task,
     run,
 )
+
+#: Matches study_dict's algorithm/version exactly, so most tests don't have to
+#: think about images.lock at all -- just that *some* image resolves so the rest
+#: of run() can proceed. Isolates tests from this repo's real, ever-changing
+#: runner/v6run/images.lock (bundled since the v0.0.1-test release).
+_FAKE_IMAGES_LOCK = ImagesLock(
+    repo_tag="v9.9.9-test",
+    commit="deadbeef",
+    images={"descriptive_statistics": {"version": "0.1.0", "digest": "sha256:" + "f" * 64}},
+)
+
+
+@pytest.fixture(autouse=True)
+def _default_images_lock(monkeypatch):
+    monkeypatch.setattr("v6run.runstudy.load_images_lock", lambda: _FAKE_IMAGES_LOCK)
+    monkeypatch.setattr("v6run.runstudy.check_for_newer_release", lambda _lock: None)
+    return _FAKE_IMAGES_LOCK
 
 
 def _write_private_key(path) -> str:
@@ -98,6 +116,11 @@ class _FakeResultClient:
         return {"data": [{"result": json.dumps(self._envelope)}]}
 
 
+class _FakeUtilClient:
+    def get_server_version(self):
+        return {"version": "4.14.0"}
+
+
 @dataclass
 class _FakeWhoAmI:
     organization_id: int = 10
@@ -123,6 +146,7 @@ class _FakeVantage6Client:
             "privacy": {"thresholds": {}},
         }
         self.result = _FakeResultClient(envelope)
+        self.util = _FakeUtilClient()
         self.authenticated_with = None
         self.whoami = _FakeWhoAmI()
         self.organization_public_key: str | None = None
@@ -155,6 +179,7 @@ def test_run_end_to_end_against_a_fake_server(study_file, tmp_path):
     assert result.envelope["status"] == "ok"
     assert (out_dir / "result.json").exists()
     assert (out_dir / "params.json").exists()
+    assert (out_dir / "run_info.json").exists()
     assert (out_dir / "summary.md").exists()
 
     written_envelope = json.loads((out_dir / "result.json").read_text())
@@ -165,6 +190,66 @@ def test_run_end_to_end_against_a_fake_server(study_file, tmp_path):
     client = fake_cls.instances[-1]
     assert client.task.created_with["input_"]["kwargs"]["organizations"] == ["alpha", "beta"]
     assert client.task.created_with["databases"] == [{"label": "default"}]
+
+    # params.json must record the *resolved* kwargs (organizations merged in),
+    # not the raw study.params -- those can disagree whenever a study sets the
+    # top-level organizations field (AGENTS.md §9.5).
+    written_params = json.loads((out_dir / "params.json").read_text())
+    assert written_params["organizations"] == ["alpha", "beta"]
+    assert written_params["statistics"] == {"age": {"stats": ["mean"]}}
+
+    written_run_info = json.loads((out_dir / "run_info.json").read_text())
+    assert written_run_info == {
+        "runner_version": "v9.9.9-test",
+        "image": "ghcr.io/mdw-nl/mdw-v6-algorithms/descriptive_statistics@sha256:" + "f" * 64,
+        "study_format": 1,
+        "profile": "dev",
+        "vantage6_server_version": "4.14.0",
+    }
+
+
+def test_run_uses_an_explicit_image_override_with_a_warning(study_dict, tmp_path, capsys):
+    import yaml
+
+    study_dict["image"] = "localhost:5151/descriptive_statistics:dev"
+    path = tmp_path / "study.yaml"
+    path.write_text(yaml.safe_dump(study_dict))
+
+    with patch("v6run.runstudy.Client", _FakeVantage6Client) as fake_cls:
+        run(str(path), out_dir=str(tmp_path / "out"))
+
+    client = fake_cls.instances[-1]
+    assert client.task.created_with["image"] == "localhost:5151/descriptive_statistics:dev"
+    assert "unreleased image override" in capsys.readouterr().out
+
+
+def test_run_raises_runner_error_when_no_images_lock_and_no_image_override(study_file, tmp_path, monkeypatch):
+    monkeypatch.setattr("v6run.runstudy.load_images_lock", lambda: None)
+
+    with pytest.raises(RunnerError, match="No images.lock is bundled"):
+        run(str(study_file), out_dir=str(tmp_path / "out"))
+
+
+def test_run_raises_runner_error_on_an_images_lock_version_mismatch(study_dict, tmp_path):
+    import yaml
+
+    study_dict["version"] = "9.9.9"  # _FAKE_IMAGES_LOCK only has 0.1.0
+    path = tmp_path / "study.yaml"
+    path.write_text(yaml.safe_dump(study_dict))
+
+    with pytest.raises(RunnerError, match="only knows 'descriptive_statistics' version '0.1.0'"):
+        run(str(path), out_dir=str(tmp_path / "out"))
+
+
+def test_run_prints_a_notice_when_a_newer_runner_release_exists(study_file, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(
+        "v6run.runstudy.check_for_newer_release", lambda _lock: "A newer runner release exists"
+    )
+
+    with patch("v6run.runstudy.Client", _FakeVantage6Client):
+        run(str(study_file), out_dir=str(tmp_path / "out"))
+
+    assert "A newer runner release exists" in capsys.readouterr().out
 
 
 def test_run_passes_mfa_code_to_authenticate(study_file, tmp_path):

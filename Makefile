@@ -1,4 +1,4 @@
-.PHONY: setup lint test data build push-local push-dev net-up net-down net-reset net-status smoke affected affected-json
+.PHONY: setup lint test data build push-local push-dev net-up net-down net-reset net-status smoke affected affected-json release-plan release
 
 IMAGE ?=
 SCENARIO ?= healthy
@@ -85,3 +85,27 @@ affected:
 # pipeline in another workflow file.
 affected-json:
 	@$(MAKE) --no-print-directory affected BASE="$(BASE)" | jq -R -s -c 'split("\n") | map(select(length > 0))'
+
+# make release-plan  -- JSON list of algorithms whose own pyproject.toml version
+# isn't already the one recorded in runner/v6run/images.lock. Cheap (no docker, no
+# uv sync -- release/build_images_lock.py is stdlib-only), used by release.yml to
+# build the smoke-test matrix before anything expensive runs. Not the same concept
+# as `make affected` (a git-diff since some BASE): this compares against the last
+# *release*, regardless of how the version bump landed.
+release-plan:
+	@python3 release/build_images_lock.py plan --previous-lock runner/v6run/images.lock
+
+# make release REPO=<org>/<repo> TAG=v<semver>  -- builds and pushes every image
+# whose version isn't already in runner/v6run/images.lock (refusing to overwrite an
+# existing, immutable release tag), carries every other image's entry forward
+# unchanged, and rewrites images.lock to cover all six. Called by release.yml only
+# -- developers never push release images from their machines (AGENTS.md §11.1).
+release:
+	@test -n "$(REPO)" || (echo "Usage: make release REPO=<org>/<repo> TAG=v<semver>" >&2; exit 1)
+	@test -n "$(TAG)" || (echo "Usage: make release REPO=<org>/<repo> TAG=v<semver>" >&2; exit 1)
+	docker build -f docker/base.Dockerfile -t mdw-v6-base:latest .
+	python3 release/build_images_lock.py build \
+		--repository ghcr.io/$(REPO) \
+		--repo-tag $(TAG) \
+		--previous-lock runner/v6run/images.lock \
+		--output runner/v6run/images.lock

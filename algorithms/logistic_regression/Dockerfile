@@ -3,6 +3,20 @@
 #   docker build -f algorithms/logistic_regression/Dockerfile -t logistic_regression:dev .
 FROM mdw-v6-base:latest
 
+# Only meaningful set at release time (release/build_images_lock.py) -- a dev build
+# (`make build`, `make push-dev`) leaves these at "unknown" rather than threading
+# real values through for a disposable, never-published image (AGENTS.md §11.1's
+# "New gotchas": labels were deliberately deferred to release.yml, not dev-images.yml).
+ARG SOURCE_COMMIT=unknown
+ARG IMAGE_VERSION=unknown
+ARG V6CORE_VERSION=unknown
+ARG VANTAGE6_VERSION=unknown
+LABEL org.opencontainers.image.source="https://github.com/mdw-nl/mdw-v6-algorithms" \
+      org.opencontainers.image.revision=$SOURCE_COMMIT \
+      org.opencontainers.image.version=$IMAGE_VERSION \
+      nl.medicaldataworks.v6core.version=$V6CORE_VERSION \
+      nl.medicaldataworks.vantage6.version=$VANTAGE6_VERSION
+
 WORKDIR /app
 COPY packages/v6core /app/v6core
 COPY algorithms/logistic_regression /app/logistic_regression

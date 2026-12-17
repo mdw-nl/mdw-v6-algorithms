@@ -777,7 +777,14 @@ images. Compute this in one script (`make affected`), used by both `ci.yml` and
   when a package is first created, set its visibility to public in the package
   settings. `release.yml` fails if the anonymous pull check fails.
 - **The only node setting** is allowing our images, e.g. `allowed_algorithms:
-  ["^ghcr\.io/<org>/<repo>/.*"]`. The README for node admins gives this line.
+  ['^ghcr\.io/<org>/<repo>/.*']` -- **single-quoted**, not double: YAML's
+  double-quoted strings treat `\` as an escape character, so `"^ghcr\.io/..."` is
+  invalid YAML (`\.` isn't a recognized escape -- confirmed with PyYAML, not assumed).
+  This exact snippet had that bug in this file and in HANDOFF.md (never caught,
+  because neither is ever actually parsed as YAML); `dev-network`'s own generated
+  node configs got it right already, with the double-backslash form a double-quoted
+  string needs instead (`"^ghcr\\.io/.*"`). The README for node admins gives the
+  corrected, single-quoted line.
 - **The repo is public.** Besides synthetic data only (§1), that means no real server
   URLs, organization names from projects, credentials or internal hostnames in code,
   configs, examples or commit history.

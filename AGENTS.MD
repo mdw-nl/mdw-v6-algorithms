@@ -577,18 +577,40 @@ store, and stays true regardless of the UI/store decision above.
 **Runner installation:** the runner (`v6run`) is the small Python tool that replaces the
 per-algorithm `run_study.py` scripts. A researcher writes a study file (§9.5) and runs
 one command. The runner logs in, starts the task, waits with a timeout, and saves and
-prints the results. Researchers install it straight from this public repo, pinned to a
-release tag. No SSH key or package index is needed:
-`pip install "git+https://github.com/<org>/<repo>.git@runner/v<semver>#subdirectory=runner"`.
-The runner's README shows this command. The runner pulls in the matching
-`vantage6-client` 4.x version.
+prints the results. Researchers need **`git` and `uv`** (https://astral.sh/uv), **not
+pip**: neither `v6core` nor `v6run` is published to PyPI (and registering either name
+there would be a name-squatting risk for a plain `pip install`), and `uv tool install`
+resolves this repo's workspace dependencies straight out of a git install, which pip
+cannot. Install pinned to a release tag, no SSH key or package index needed:
+`uv tool install "git+https://github.com/<org>/<repo>@v<semver>#subdirectory=runner"`.
+The runner's README shows this command, how to upgrade, and how to run an older release
+once with `uvx --from "git+...@v<semver>#subdirectory=runner" v6run ...`. The runner
+bundles every algorithm package as a dependency (so a standalone install can validate
+studies without cloning this repo) and pulls in the matching `vantage6-client` 4.x
+version.
 
 ### 9.5 Study file
 
+A one-time, interactive `v6run init` writes a **profile file**
+(`~/.config/v6run/profiles.yaml`, via `platformdirs.user_config_dir("v6run")`,
+`chmod 600`) holding everything about *how to connect* that doesn't change between
+studies: server URL/port/API path, collaboration, initiating org, database label,
+username, the path to the organization's **existing** node private key, and where the
+password is stored. No secret is ever written into the profile file itself: the
+password goes to the OS keychain by default (via the `keyring` package -- macOS
+Keychain, Windows Credential Manager, Secret Service/KWallet on Linux; plaintext/"fail"
+backends are refused), or `password_storage: prompt` asks every run on a shared machine,
+or `V6RUN_<NAME>_PASSWORD` covers automation. `v6run logout <profile>` removes the
+stored password. A non-`dev` profile has no built-in defaults -- every field must be set
+explicitly, following the existing env-var profile's "no defaults for a real profile"
+rule.
+
+A study file is what a researcher writes and shares. It names a profile but contains
+nothing personal or secret:
+
 ```yaml
-profile: dev                   # server/collaboration profile; `dev` = the local dev network
-collaboration: lung-study
-initiating_org: alpha
+study_format: 1                # lets the runner keep reading old studies across format changes
+profile: dev                   # name of a profile written by `v6run init`; `dev` = the local dev network
 algorithm: logistic_regression
 version: 1.2.0                 # required, never "latest"
 organizations: [alpha, beta]   # optional; default = all
@@ -599,13 +621,35 @@ params:
 output: results/logreg
 ```
 
+- `collaboration` and `initiating_org` live in the profile; a study file may still set
+  either as an explicit override, for a profile reused across more than one
+  collaboration.
 - **Credentials never go in study files or code** (dev-network fake credentials
-  excepted). Use env vars, a keyring or a prompt, following grimoire's secrets policy.
+  excepted). `Study` uses `extra="forbid"`, so an accidental `password:` key is
+  rejected outright, not silently accepted.
+- **The runner resolves the image, never the researcher.** It reads `algorithm`/
+  `version` from the study, looks up the matching digest in the runner's own
+  `images.lock` (§11.1), and creates the task against
+  `ghcr.io/<org>/<repo>/<name>@sha256:<digest>`. If the study's version isn't the one
+  in this runner's `images.lock`, the runner refuses and prints the exact
+  `uvx --from "git+https://github.com/<org>/<repo>@v<X>#subdirectory=runner" v6run run
+  study.yaml` command for the release that has it -- a study is always validated
+  against the parameter rules of the image that actually runs it. A study's `image:`
+  field still exists as an override for dev images only
+  (`.../dev/<name>:sha-<short-sha>`), with a loud "unreleased" warning.
+- **Updates are announced, never applied silently.** The runner never rewrites a
+  researcher's study file and never moves it to a newer image version on its own --
+  rerunning the same file must give the same numbers, and a major version can rename
+  parameters. It only tells the researcher a newer runner release exists and prints the
+  install command; bumping a study's version is the researcher's explicit choice.
 - The runner writes `result.json` (the full envelope), `params.json`, a readable
   `summary.md`, and standard plots/tables (coefficient table, forest plot, KM curve,
-  ROC/calibration). Plotting lives in the runner, **never** in the image. If researchers
-  need a more readable result, extend the runner's report (e.g. a static HTML report).
-  Don't build a web app.
+  ROC/calibration). `result.json`/`summary.md` also record the runner version, the
+  resolved image reference and digest, `study_format`, the profile name (never login
+  details) and the vantage6 server version, so a result is reproducible on its own.
+  Plotting lives in the runner, **never** in the image. If researchers need a more
+  readable result, extend the runner's report (e.g. a static HTML report). Don't build
+  a web app.
 - The runner prints participation and warnings prominently. A `partial` result must never
   look like a clean one.
 
@@ -665,6 +709,9 @@ Every bug fix comes with a regression test.
   numpy/scipy/pandas cover every current method. Don't add torch or scikit-learn. If a
   future method truly needs a heavy dependency, record why in the README.
 - Publish on tag only, after CI is green, including the smoke test.
+- Each image's `CHANGELOG.md` entry states explicitly whether the published numbers can
+  change: a **"Results change: yes/no"** line. Researchers care about that more than
+  about the API.
 
 ### 11.1 CI/CD (GitHub Actions)
 Workflows live in `.github/workflows/`. If grimoire prescribes a CI platform or shared
@@ -675,9 +722,7 @@ targets. They never duplicate build logic in YAML.
 |---|---|---|
 | `ci.yml` | Every PR and push to `main` | `make lint`, `make test`. Builds **only the images affected** by the change (see below). Runs `make smoke` on the `healthy` and `faulty` scenarios for those images. Nothing is pushed. |
 | `dev-images.yml` | Push to `main` | Builds the affected images and pushes them as `:sha-<short-sha>` to a separate dev path (`ghcr.io/<org>/<repo>/dev/<name>`). Lets you test unreleased versions on real test networks. Never used in studies for publication. |
-| `release.yml` | Git tag `<name>/v<semver>` (e.g. `logistic_regression/v1.2.0`) | Checks that the tag matches the version in the image's metadata and that a CHANGELOG entry exists. Reruns tests and the smoke test for that image. Builds and pushes `ghcr.io/<org>/<repo>/<name>:<semver>`, then checks the image can be pulled **anonymously** (i.e. it's public). Records the **digest** in the GitHub release notes. |
-| `v6core-release.yml` | Git tag `v6core/v<semver>` | Tests `v6core` and creates a GitHub release. No package is published: images install `v6core` from the repo at build time. |
-| `runner-release.yml` | Git tag `runner/v<semver>` | Tests the runner against the dev network and creates a GitHub release. Researchers install from that tag (§9.4). |
+| `release.yml` | **One repo-wide git tag `v<semver>`** (e.g. `v1.0.0`) — a `workflow_dispatch` or a version bump merged to `main`, not a per-image/per-package tag | Runs `make lint`/`make test` and the smoke test for every affected image. Builds and pushes `ghcr.io/<org>/<repo>/<name>:<semver>` only for images whose own semver actually changed, and **fails if that tag already exists** (never overwrite). Writes every algorithm's resolved `name -> version -> digest` into **`images.lock`** inside the runner package, commits that (the lock must land in the tagged commit, since researchers install from the tag), and creates the release as a GitHub **immutable release** `v<semver>` on that commit — draft first, attach everything, then publish, or the asset upload is rejected. Checks every newly pushed image can be pulled **anonymously**. The runner (`v6run`) and `v6core` release **from the same tag**, not separate `runner/v<semver>`/`v6core/v<semver>` tags: one release covers the whole repo, since the runner bundles every algorithm package (§9.4) and needs `images.lock` to be internally consistent with what it ships. |
 | `v6core-compat.yml` | Nightly + every `v6core` PR | Runs every image's tests against the newest `v6core`. Reports, never blocks other images. |
 
 **Affected images.** A change under `algorithms/<name>/` affects that image. A change to
@@ -686,10 +731,15 @@ images. Compute this in one script (`make affected`), used by both `ci.yml` and
 `dev-images.yml`.
 
 **Rules for pushing images**
-- Only `release.yml` pushes semver tags. Developers and agents never push release
-  images from their machines.
-- Semver tags are **immutable**. If a tag already exists in the registry, the workflow
-  fails. Never overwrite one. Fix forward with a new patch version.
+- Only `release.yml` pushes semver tags (and only `dev-images.yml` pushes `dev/<name>`
+  tags). Developers and agents never push release images from their machines.
+- Semver tags are **immutable** — turn on GitHub's **immutable releases** setting
+  (repo or org Settings → Releases) before the first release, so tags and assets are
+  locked once published. If a tag already exists in the registry, the workflow fails.
+  Never overwrite one. Fix forward with a new patch version.
+- **Never delete a released image, even a buggy one**: published results must stay
+  reproducible from their recorded digest. Say "don't use version X, because …" in the
+  CHANGELOG instead of removing it.
 - No `latest` tag is pushed, anywhere.
 - Images are built for `linux/amd64` (what our nodes run). Add other platforms only when
   a node needs them.

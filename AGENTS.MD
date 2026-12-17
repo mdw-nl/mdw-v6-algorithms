@@ -608,11 +608,12 @@ there would be a name-squatting risk for a plain `pip install`), and `uv tool in
 resolves this repo's workspace dependencies straight out of a git install, which pip
 cannot. Install pinned to a release tag, no SSH key or package index needed:
 `uv tool install "git+https://github.com/<org>/<repo>@v<semver>#subdirectory=runner"`.
-The runner's README shows this command, how to upgrade, and how to run an older release
-once with `uvx --from "git+...@v<semver>#subdirectory=runner" v6run ...`. The runner
-bundles every algorithm package as a dependency (so a standalone install can validate
-studies without cloning this repo) and pulls in the matching `vantage6-client` 4.x
-version.
+The repo's top-level README shows this command, how to upgrade, and how to run an
+older release once with `uvx --from "git+...@v<semver>#subdirectory=runner" v6run
+...` (`runner/README.md` is a short pointer there now, not a duplicate). The runner
+bundles every algorithm package as a dependency (so a standalone
+install can validate studies without cloning this repo) and pulls in the matching
+`vantage6-client` 4.x version.
 
 ### 9.5 Study file
 

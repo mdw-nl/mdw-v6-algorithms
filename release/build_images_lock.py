@@ -156,7 +156,16 @@ def build_and_push(name: str, version: str, repository: str, commit: str) -> str
         ],
         check=True,
     )
-    push = subprocess.run(["docker", "push", ref], check=True, capture_output=True, text=True)
+    push = subprocess.run(["docker", "push", ref], capture_output=True, text=True)
+    # Not check=True: that raises CalledProcessError, whose default traceback shows
+    # only the command and exit code, not stdout/stderr -- exactly the output that
+    # would have shown *why* the push failed (confirmed: a real release.yml run hit
+    # this blind spot directly, losing the actual registry error behind a bare
+    # "returned non-zero exit status 1"). Print both before raising instead.
+    if push.returncode != 0:
+        raise RuntimeError(
+            f"'docker push {ref}' failed (exit {push.returncode}):\n{push.stdout}\n{push.stderr}"
+        )
     return parse_pushed_digest(push.stdout)
 
 

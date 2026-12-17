@@ -252,14 +252,17 @@ Each is its own PR. Keep `make lint` and `make test` green, and add tests for ev
 new runner behaviour. The runner has no algorithm logic, so a fake client is enough
 for most tests.
 
-**Items 0-3, 6 and 7 done this session (2026-12-17), verified with `make lint`/`make
+**Items 0-4, 6 and 7 done this session (2026-12-17), verified with `make lint`/`make
 test` equivalents (`ruff format --check`, `ruff check`, `ty check`, `pytest` -- all
 run from a `UV_PROJECT_ENVIRONMENT` pointed outside the repo, not `.venv`, to avoid
-the shared-sandbox `.venv` trap below). 456 tests pass (up from 371) -- item 7 is
-docs-only, no test-count change. Committed as a sequence of small,
-independently-revertable commits, each kept green.** Still open: items 4/5 (release
-workflow + `images.lock`, blocked on real GHCR access) and 8 (first real release) --
-see "Still unimplemented / open" below.
+the shared-sandbox `.venv` trap below -- see "New gotchas" for a real slip-up this
+same session, caught immediately). 468 tests pass (up from 371). Committed as a
+sequence of small, independently-revertable commits, each kept green.** Item 4
+(`release.yml` + `images.lock`) is built and exercised live against the local dev
+registry, but **completely unverified against the real GHCR** -- see item 4's own
+notes before trusting it on a real tag. Still open: item 5 (wire `images.lock` into
+the runner) and item 8 (first real release) -- see "Still unimplemented / open"
+below.
 
 0. ~~Update AGENTS.md~~ **Done.** §9.4/§9.5/§11/§11.1 now describe uv-only install,
    the profile file, `study_format`, and the one-repo-tag release design.
@@ -307,24 +310,75 @@ see "Still unimplemented / open" below.
    - `runner/README.md` patched for accuracy (profile file, no `--mfa`, key guard) --
      **not** the full rewrite work item 7 asks for; that's still open.
 
-4. **Release workflow** (`release.yml`) and `images.lock`:
-   - **Trigger:** `workflow_dispatch` or a version bump merged to `main`. It runs
-     `lint`, `test` and the smoke tests, builds and pushes only images whose version
-     has no tag yet (fail if the tag exists), and checks anonymous pulls.
-   - **Lock and tag:** it writes the digests to `images.lock`, commits that, and
-     creates the immutable release `v<semver>` on that commit. The lock **must be in
-     the tagged commit**, because researchers install from the tag. If `main` is
-     protected against `GITHUB_TOKEN` pushes, open a PR with the lock and tag after
-     merge; decide with the user.
+4. ~~**Release workflow** (`release.yml`) and `images.lock`~~ **Done, but
+   completely unverified against the real registry -- ghcr.io isn't reachable from
+   this sandbox, so this has only ever run against the local dev registry
+   (`localhost:5151`).** Before trusting it on a real tag: run it once via
+   `workflow_dispatch` and watch it closely, ideally on a throwaway version first.
+   - **Trigger: manual `workflow_dispatch` with a `version` input, not a push-based
+     auto-trigger.** Decided this session, a simplification from the original plan
+     above -- auto-triggering off "a version bump merged to main" needs a
+     versioning policy (bump *which* file? root `pyproject.toml`? the runner's?) this
+     repo doesn't have and the session judged not worth inventing speculatively. A
+     researcher-facing release is a deliberate act anyway; manual dispatch is the
+     simpler, equally-correct choice. Revisit only if manual dispatch proves to be
+     real friction.
+   - **Branch protection, checked live:** `GET /repos/mdw-nl/mdw-v6-algorithms/
+     rules/branches/main` (public, no auth) returned `[]` -- no active rulesets on
+     `main`, so `release.yml` commits `images.lock` directly to `main` and tags that
+     commit, rather than the PR-after-merge fallback this item originally flagged as
+     an open question. This reflects GitHub's unified rulesets API; if main is
+     protected some other way this check doesn't see, the first real release run
+     will fail clearly at the `git push origin HEAD:main` step, not silently.
+   - **New `release/build_images_lock.py`** (stdlib-only -- no third-party imports,
+     deliberately, since it has to run before anything in the workspace is
+     necessarily installed): `plan` (cheap, no docker, reads every
+     `algorithms/*/pyproject.toml` version and diffs against the previous
+     `images.lock` -- used to build the smoke-test matrix before anything expensive
+     runs), `build` (the real work: builds+pushes only the algorithms whose version
+     changed, carries every other one forward unchanged, writes the new lock), and
+     `verify-public` (confirms a list of images pull with zero credentials). New
+     Makefile targets `release-plan`/`release` wrap it; `release.yml` calls those,
+     never duplicating the logic in YAML (AGENTS.md §11.1).
+   - **images.lock schema:** `{"format": 1, "repo_tag": "v1.0.0", "commit": "<sha>",
+     "images": {"<name>": {"version": "...", "digest": "sha256:..."}}}`, one entry
+     per algorithm, always all six -- not a diff. Lives at `runner/v6run/images.lock`
+     (inside the runner package, per the original plan, so a standalone install
+     ships it) -- not yet consumed by the runner itself; that's item 5.
+   - **Immutability guard, verified live against the dev registry (not just
+     unit-tested):** before building+pushing, `remote_tag_exists()` checks whether
+     the target tag already exists and refuses if so. **Real finding along the
+     way:** `docker manifest inspect` does not honor the Docker daemon's
+     `insecure-registries` config -- it reported a tag that demonstrably existed
+     (200 + listed via the registry's own `/v2/.../tags/list`) as "no such
+     manifest" against `localhost:5151`, which would have silently defeated this
+     exact check. Confirmed and fixed by switching to `docker buildx imagetools
+     inspect`, which does respect it (confirmed correct on both the
+     exists-already-exists and does-not-exist cases, live). If you ever touch this
+     function again, don't switch back to `manifest inspect` without re-confirming
+     this against whatever registry is actually in play.
+   - **OCI image labels** (AGENTS.md §11: source commit, image version, `v6core`
+     version, vantage6 version) added to all six Dockerfiles as `ARG`s defaulting to
+     `"unknown"` (harmless for `make build`/`make push-dev`'s disposable dev
+     images, which don't pass them -- labels were already deliberately deferred to
+     release time, not dev time, per an earlier session's "New gotchas" entry) and
+     set only for real by `release/build_images_lock.py`'s `build_and_push`.
+     Verified live with a real `docker build --build-arg ... && docker inspect
+     --format '{{json .Config.Labels}}'` -- labels came through correctly.
    - **Package creation:** the first push of each release package (`<name>`, not
-     `dev/<name>`) may hit the same "brand-new package" GHCR 403 as the dev packages
-     did (see "Still unimplemented / open"). Check which packages already exist first.
-   - **Image labels:** add the OCI labels AGENTS.md §11 asks for (commit, image
-     version, `v6core` version, vantage6 version).
-   - Fix the image fallback ("do" 4).
-5. **Use `images.lock` in the runner**: digest-pinned task creation, the
-   version-mismatch message, the newer-release notice, run details in the results
-   ("do" 4–7), and `v6run list`.
+     `dev/<name>`) may still hit the "brand-new package" GHCR 403 `dev-images.yml`'s
+     packages did (see "Still unimplemented / open") -- not something this session
+     could check (no GHCR access). Check which packages already exist before the
+     first real release run.
+   - **Not done:** the "Fix the image fallback" bullet from the original plan
+     (`runstudy.py`'s `f"{study.algorithm}:{study.version}"` image reference, no
+     registry prefix) is runner-side code, moved to item 5 below where it belongs --
+     this item only had to produce `images.lock`, not consume it.
+5. **Use `images.lock` in the runner**: digest-pinned task creation (including
+   fixing the current image-reference fallback in `runner/v6run/runstudy.py` --
+   `f"{study.algorithm}:{study.version}"` has no registry prefix and would make a
+   real node try to pull from Docker Hub), the version-mismatch message, the
+   newer-release notice, run details in the results ("do" 4–7), and `v6run list`.
 6. ~~**`v6run new`**~~ **Done** ("do" 12; `study_format`, "do" 13, was already done as
    part of item 2). New `v6run/new_cmd.py`: reads the algorithm's own params model
    (`v6run.discovery.find_params_model` -- the same one `validate` uses, so there's no

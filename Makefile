@@ -1,8 +1,9 @@
-.PHONY: setup lint test data build push-local push-dev net-up net-down net-reset net-status smoke affected affected-json release-plan release
+.PHONY: setup lint test data build push-local push-dev net-up net-down net-reset net-status smoke affected affected-json studies-json release-plan release
 
 IMAGE ?=
 SCENARIO ?= healthy
 BASE ?= main
+IMAGES ?=
 
 setup:
 	uv sync
@@ -59,13 +60,14 @@ net-reset:
 net-status:
 	bash dev-network/scripts/status.sh
 
-# make smoke IMAGE=<name>  -- push the locally built image, then run every study
-# under examples/studies/ whose `algorithm` matches it, and fail if any run isn't
-# at least `partial` (AGENTS.md §6: "push-local, then run that image's example
-# studies against the dev network and check the result envelopes").
+# make smoke IMAGE=<name> [STUDY=<path>]  -- push the locally built image, then run
+# either every study under examples/studies/ whose `algorithm` matches IMAGE
+# (default -- a developer's `make smoke IMAGE=<name>`), or just STUDY if given (one
+# example study path -- what the CI matrix, split per study rather than per
+# algorithm, uses). Fails if any run isn't at least `partial` (AGENTS.md §6).
 smoke: push-local
-	@test -n "$(IMAGE)" || (echo "Usage: make smoke IMAGE=<name>" >&2; exit 1)
-	uv run python dev-network/scripts/smoke.py $(IMAGE)
+	@test -n "$(IMAGE)" || (echo "Usage: make smoke IMAGE=<name> [STUDY=<path>]" >&2; exit 1)
+	uv run python dev-network/scripts/smoke.py $(IMAGE) $(STUDY)
 
 # make affected [BASE=<ref>]  -- images touched since BASE, or affected indirectly
 # by a change to packages/v6core, docker/, versions.toml or datavalgen/schemas/
@@ -85,6 +87,16 @@ affected:
 # pipeline in another workflow file.
 affected-json:
 	@$(MAKE) --no-print-directory affected BASE="$(BASE)" | jq -R -s -c 'split("\n") | map(select(length > 0))'
+
+# make studies-json IMAGES='["a","b"]'  -- expand an images JSON array into one
+# {"image":...,"study":...} entry per matching example study, for a matrix that
+# parallelizes smoke testing per study rather than per algorithm -- an algorithm
+# with more than one example study (e.g. logistic_regression's IRLS and ADMM) no
+# longer serializes them inside one job. Single source of truth for both
+# ci.yml's and release.yml's smoke matrix. Stdlib-only (plain python3, no uv run
+# needed) -- see dev-network/scripts/studies_matrix.py.
+studies-json:
+	@python3 dev-network/scripts/studies_matrix.py '$(IMAGES)'
 
 # make release-plan  -- JSON list of algorithms whose own pyproject.toml version
 # isn't already the one recorded in runner/v6run/images.lock. Cheap (no docker, no

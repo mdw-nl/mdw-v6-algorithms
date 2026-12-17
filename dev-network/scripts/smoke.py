@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Run every example study for one image against the dev network and check the
-result envelope (AGENTS.md §6's `make smoke`): fails if any study's envelope comes
-back `status: error`, or if the run itself raises (timeout, bad params, ...).
+"""Run one or more example studies for one image against the dev network and check
+the result envelope (AGENTS.md §6's `make smoke`): fails if any study's envelope
+comes back `status: error`, or if the run itself raises (timeout, bad params, ...).
 
-Usage: uv run python dev-network/scripts/smoke.py <algorithm-name>
+Usage: uv run python dev-network/scripts/smoke.py <algorithm-name> [study-path]
+
+Omit `study-path` to run every example study matching `algorithm-name` (the
+original behaviour, still what a developer wants for `make smoke IMAGE=<name>`).
+Pass it to run just that one study -- what a CI matrix split per study, not per
+algorithm, uses (`dev-network/scripts/studies_matrix.py`), so an algorithm with
+several example studies (e.g. `logistic_regression`'s IRLS and ADMM) doesn't
+serialize them inside one job.
 """
 
 import glob
@@ -15,16 +22,20 @@ from v6run import run
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"Usage: {sys.argv[0]} <algorithm-name>", file=sys.stderr)
+    if len(sys.argv) not in (2, 3):
+        print(f"Usage: {sys.argv[0]} <algorithm-name> [study-path]", file=sys.stderr)
         return 2
     algorithm = sys.argv[1]
+    explicit_study = sys.argv[2] if len(sys.argv) == 3 else None
 
-    studies = [
-        path
-        for path in sorted(glob.glob("examples/studies/*.yaml"))
-        if yaml.safe_load(open(path)).get("algorithm") == algorithm
-    ]
+    if explicit_study:
+        studies = [explicit_study]
+    else:
+        studies = [
+            path
+            for path in sorted(glob.glob("examples/studies/*.yaml"))
+            if yaml.safe_load(open(path)).get("algorithm") == algorithm
+        ]
     if not studies:
         print(f"No example study found for '{algorithm}' under examples/studies/", file=sys.stderr)
         return 1

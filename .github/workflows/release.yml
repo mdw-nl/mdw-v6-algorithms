@@ -51,6 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       images: ${{ steps.plan.outputs.images }}
+      studies: ${{ steps.studies.outputs.studies }}
     steps:
       - uses: actions/checkout@v4
       - id: plan
@@ -61,6 +62,10 @@ jobs:
             echo "::error::No algorithm's version has changed since the last release -- nothing to release. Bump at least one algorithms/*/pyproject.toml version first."
             exit 1
           fi
+      - id: studies
+        run: |
+          studies=$(make studies-json IMAGES='${{ steps.plan.outputs.images }}')
+          echo "studies=$studies" >> "$GITHUB_OUTPUT"
 
   lint-and-test:
     needs: release-plan
@@ -82,6 +87,15 @@ jobs:
   # for real afterwards (not reused): release runs are infrequent, and keeping this
   # job's image entirely disposable and local is simpler than passing a built image
   # between jobs.
+  #
+  # One job per STUDY, not per algorithm (`matrix.include`, from
+  # release-plan's `studies` output, not its `images` output): an algorithm with
+  # more than one example study (logistic_regression's IRLS and ADMM) used to
+  # serialize them inside one job -- ADMM alone needs tens-to-hundreds of
+  # convergence rounds, each a real vantage6 task round-trip, making that one job
+  # the long pole (measured: ~20m vs ~6m for a single-study image). This does
+  # rebuild+push the same algorithm's image once per extra study (cheap, no
+  # behaviour risk) in exchange for running them on separate runners instead.
   smoke:
     needs: release-plan
     runs-on: ubuntu-latest
@@ -89,7 +103,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.release-plan.outputs.images) }}
+        include: ${{ fromJSON(needs.release-plan.outputs.studies) }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
@@ -101,12 +115,12 @@ jobs:
       - name: Smoke test -- healthy scenario
         run: |
           make net-up SCENARIO=healthy
-          make smoke IMAGE=${{ matrix.image }}
+          make smoke IMAGE=${{ matrix.image }} STUDY=${{ matrix.study }}
           make net-down
       - name: Smoke test -- faulty scenario
         run: |
           make net-reset SCENARIO=faulty
-          make smoke IMAGE=${{ matrix.image }}
+          make smoke IMAGE=${{ matrix.image }} STUDY=${{ matrix.study }}
           make net-down
 
   publish:

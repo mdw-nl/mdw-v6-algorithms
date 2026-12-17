@@ -69,6 +69,7 @@ jobs:
     needs: lint-and-test
     outputs:
       images: ${{ steps.affected.outputs.images }}
+      studies: ${{ steps.studies.outputs.studies }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -90,6 +91,11 @@ jobs:
           fi
           images=$(make affected-json BASE="$BASE")
           echo "images=$images" >> "$GITHUB_OUTPUT"
+      - name: Expand into one entry per example study (not per algorithm)
+        id: studies
+        run: |
+          studies=$(make studies-json IMAGES='${{ steps.affected.outputs.images }}')
+          echo "studies=$studies" >> "$GITHUB_OUTPUT"
 
   smoke-affected:
     needs: smoke-plan
@@ -97,7 +103,7 @@ jobs:
     # "Matrix vector 'image' does not contain any values" (confirmed on a real run:
     # https://github.com/mdw-nl/mdw-v6-algorithms/actions/runs/49243512563). This `if`
     # guard is load-bearing, not redundant with matrix's own empty-array handling.
-    if: needs.smoke-plan.outputs.images != '[]'
+    if: needs.smoke-plan.outputs.studies != '[]'
     runs-on: ubuntu-latest
     # Calibrated off two real images: descriptive_statistics (~6m18s, one study
     # per scenario) and logistic_regression (~20m16s, two studies -- IRLS + ADMM --
@@ -110,8 +116,16 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
+      # One job per STUDY, not per algorithm (`matrix.include`, from smoke-plan's
+      # `studies` output): an algorithm with more than one example study
+      # (logistic_regression's IRLS and ADMM) used to serialize them inside one
+      # job -- ADMM alone needs tens-to-hundreds of convergence rounds, each a real
+      # vantage6 task round-trip, making that one job the long pole (measured:
+      # ~20m vs ~6m for a single-study image, see the comment above). This does
+      # rebuild+push the same algorithm's image once per extra study (cheap, no
+      # behaviour risk) in exchange for running them on separate runners instead.
       matrix:
-        image: ${{ fromJSON(needs.smoke-plan.outputs.images) }}
+        include: ${{ fromJSON(needs.smoke-plan.outputs.studies) }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v4
@@ -123,10 +137,10 @@ jobs:
       - name: Smoke test -- healthy scenario
         run: |
           make net-up SCENARIO=healthy
-          make smoke IMAGE=${{ matrix.image }}
+          make smoke IMAGE=${{ matrix.image }} STUDY=${{ matrix.study }}
           make net-down
       - name: Smoke test -- faulty scenario
         run: |
           make net-reset SCENARIO=faulty
-          make smoke IMAGE=${{ matrix.image }}
+          make smoke IMAGE=${{ matrix.image }} STUDY=${{ matrix.study }}
           make net-down

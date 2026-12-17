@@ -40,7 +40,7 @@ node-data-schema = { workspace = true }
 v6run = { workspace = true }
 
 [tool.pytest.ini_options]
-testpaths = ["packages/v6core/tests", "algorithms", "runner/tests", "release/tests"]
+testpaths = ["packages/v6core/tests", "algorithms", "runner/tests", "release/tests", "dev-network/scripts/tests"]
 # Every algorithm's tests/ dir uses the same file names (test_core.py,
 # test_entrypoints.py) with no __init__.py, which collide as top-level module names
 # once more than one algorithm exists under the same `pytest` run (prelude import

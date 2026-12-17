@@ -252,10 +252,11 @@ Each is its own PR. Keep `make lint` and `make test` green, and add tests for ev
 new runner behaviour. The runner has no algorithm logic, so a fake client is enough
 for most tests.
 
-**Items 0-3 done this session (2026-12-17), verified with `make lint`/`make test`
-equivalents (`ruff format --check`, `ruff check`, `ty check`, `pytest` -- all run from
-a `UV_PROJECT_ENVIRONMENT` pointed outside the repo, not `.venv`, to avoid the
-shared-sandbox `.venv` trap below). 448 tests pass (up from 371).**
+**Items 0-3 and 6 done this session (2026-12-17), verified with `make lint`/`make
+test` equivalents (`ruff format --check`, `ruff check`, `ty check`, `pytest` -- all
+run from a `UV_PROJECT_ENVIRONMENT` pointed outside the repo, not `.venv`, to avoid
+the shared-sandbox `.venv` trap below). 456 tests pass (up from 371). Committed as a
+sequence of small, independently-revertable commits, each kept green.**
 
 0. ~~Update AGENTS.md~~ **Done.** §9.4/§9.5/§11/§11.1 now describe uv-only install,
    the profile file, `study_format`, and the one-repo-tag release design.
@@ -321,11 +322,22 @@ shared-sandbox `.venv` trap below). 448 tests pass (up from 371).**
 5. **Use `images.lock` in the runner**: digest-pinned task creation, the
    version-mismatch message, the newer-release notice, run details in the results
    ("do" 4–7), and `v6run list`.
-6. **`v6run new`** ("do" 12). `study_format` ("do" 13) is already done (part of item
-   2's `Study` model changes: `study_format: Literal[1] = 1`,
-   `collaboration`/`initiating_org` now optional overrides) -- `examples/studies/`
-   still uses the old shape (required `collaboration`/`initiating_org`, no
-   `study_format` field) and should be updated to the new one as part of this item.
+6. ~~**`v6run new`**~~ **Done** ("do" 12; `study_format`, "do" 13, was already done as
+   part of item 2). New `v6run/new_cmd.py`: reads the algorithm's own params model
+   (`v6run.discovery.find_params_model` -- the same one `validate` uses, so there's no
+   second copy of any algorithm's field list to drift out of sync), renders required
+   fields empty with their description as a `# REQUIRED: ...` comment and optional
+   fields commented out with their default, and skips `organizations` in the `params:`
+   block (the study file's own top-level `organizations` already covers it --
+   `min_organizations`, a different, algorithm-level field, is unaffected). `version`
+   is pre-filled from `importlib.metadata.version(algorithm)` -- the installed
+   package's own declared version, not a filesystem read of
+   `algorithms/<name>/pyproject.toml` (wouldn't exist in a standalone `uv tool
+   install`) and not `images.lock` (doesn't exist until item 4/5 land; swap this for
+   the authoritative source once it does). `examples/studies/*.yaml` updated to the
+   new shape: `study_format: 1` added, `collaboration`/`initiating_org` dropped now
+   that the `dev` profile defaults them (`mdw-dev`/`alpha`, matching
+   `dev-network/README.md` -- new `_DEV_DEFAULTS` entries in `profiles.py`).
 7. **Rewrite `README.md`** (and fold `runner/README.md` into it, or make the runner
    README a short pointer). See the next section; this is a work item of its own, not
    a cleanup at the end.

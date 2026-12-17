@@ -5,6 +5,7 @@ researcher runs before ever touching a study file.
 
 import getpass
 
+import keyring.errors
 from vantage6.client import Client
 
 from v6run import keychain
@@ -103,8 +104,24 @@ def run_init(name: str | None = None) -> int:
 
     password = getpass.getpass(f"Password for {entry['username']}: ")
     if storage == "keychain":
-        keychain.store_password(name, entry["username"], password)
-        print("Password stored in the OS keychain.")
+        try:
+            keychain.store_password(name, entry["username"], password)
+            print("Password stored in the OS keychain.")
+        except keyring.errors.KeyringError as exc:
+            # The backend *type* passed `assert_safe_backend()` (it's a real OS
+            # store, not a plaintext/"fail" one), but storing can still fail at
+            # runtime -- no D-Bus session, a locked keyring, a dismissed unlock
+            # prompt, a headless environment with no actual Secret Service running.
+            # Confirmed live, not theoretical: `InitError: Failed to create the
+            # collection: Prompt dismissed.` in a plain headless shell with no
+            # desktop session. Fall back to asking every run rather than silently
+            # losing the password or crashing `v6run init` with a traceback.
+            entry["password_storage"] = "prompt"
+            print(
+                f"\nCould not store the password in the OS keychain ({exc}).\n"
+                "Falling back to password_storage: prompt for this profile -- v6run will "
+                "ask for it every run.\n"
+            )
     else:
         print("Password will be asked for on every `v6run run` (not stored).")
 

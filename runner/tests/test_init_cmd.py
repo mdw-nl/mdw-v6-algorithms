@@ -94,6 +94,43 @@ def test_init_prompt_storage_never_touches_keychain(monkeypatch, fake_keychain):
     assert "myproject:researcher" not in fake_keychain
 
 
+def test_init_falls_back_to_prompt_when_keychain_store_fails_at_runtime(monkeypatch, fake_keychain):
+    # Regression test: a real headless sandbox hit `InitError: Failed to create the
+    # collection: Prompt dismissed.` here -- the backend *type* is a real OS store
+    # (passes assert_safe_backend), but storing can still fail at runtime (no D-Bus
+    # session, a locked keyring, no desktop session at all). Must not crash `v6run
+    # init` with a traceback.
+    import keyring.errors
+
+    def _raise(profile, username, password):
+        raise keyring.errors.InitError("Failed to create the collection: Prompt dismissed.")
+
+    monkeypatch.setattr(init_cmd.keychain, "store_password", _raise)
+    monkeypatch.setattr(
+        "builtins.input",
+        _answers(
+            "myproject",
+            "https://v6.example.org",
+            "",
+            "",
+            "lung-study",
+            "alpha",
+            "",
+            "researcher",
+            "",
+            "keychain",
+            "n",
+        ),
+    )
+    monkeypatch.setattr("getpass.getpass", lambda *_a, **_k: "hunter2")
+
+    exit_code = init_cmd.run_init()
+
+    assert exit_code == 0
+    assert load_profile_file()["myproject"]["password_storage"] == "prompt"
+    assert "myproject:researcher" not in fake_keychain
+
+
 def test_logout_removes_stored_password(monkeypatch, fake_keychain):
     profiles.save_profile_file({"myproject": {"username": "researcher", "password_storage": "keychain"}})
     fake_keychain["myproject:researcher"] = "hunter2"

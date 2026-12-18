@@ -11,6 +11,7 @@ install (no release has ever happened in this checkout) -- callers must treat
 that as a normal case, not an error.
 """
 
+import importlib.metadata
 import importlib.resources
 import json
 import urllib.error
@@ -68,6 +69,29 @@ def resolve_image_reference(lock: ImagesLock, algorithm: str, version: str) -> s
             f"version, change the study's 'version' to '{entry['version']}'."
         )
     return f"{GHCR_REPOSITORY}/{algorithm}@{entry['digest']}"
+
+
+def installed_runner_commit() -> str | None:
+    """The exact git commit `v6run` was installed from, straight from the PEP 610
+    `direct_url.json` that `uv`/`pip` write alongside the package metadata for any
+    VCS install -- a release tag, a branch, or a bare SHA all record their resolved
+    `commit_id` here. This is more precise than `images.lock`'s own `repo_tag`:
+    that only names the *release* a lock file was built for, which is stale for an
+    install done straight off `main` if commits landed there since (e.g. `uv tool
+    install .../mdw-v6-algorithms@main#subdirectory=runner`) -- exactly what caused
+    `run_info.json` to report the wrong runner identity.
+
+    `None` for anything with no VCS info at all: an editable/workspace dev install,
+    or a wheel install with no `direct_url.json`.
+    """
+    try:
+        text = importlib.metadata.distribution("v6run").read_text("direct_url.json")
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    if text is None:
+        return None
+    data = json.loads(text)
+    return data.get("vcs_info", {}).get("commit_id")
 
 
 def check_for_newer_release(lock: ImagesLock | None, *, timeout_s: float = 2.0) -> str | None:

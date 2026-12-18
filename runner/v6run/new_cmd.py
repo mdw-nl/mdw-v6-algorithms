@@ -14,6 +14,7 @@ import yaml
 from pydantic.fields import FieldInfo
 
 from v6run.discovery import ParamsModelNotFoundError, find_params_model
+from v6run.images_lock import load_images_lock
 from v6run.study import CURRENT_STUDY_FORMAT
 
 #: Covered by the study file's own top-level `organizations` field (AGENTS.md §9.5,
@@ -76,14 +77,24 @@ def render_template(algorithm: str, *, profile: str = "dev") -> str:
     except ParamsModelNotFoundError as exc:
         raise NewStudyError(str(exc)) from exc
 
-    try:
-        # The installed package's own declared version -- not `images.lock` (doesn't
-        # exist yet, HANDOFF.md "current phase" work item 4/5), and not a filesystem
-        # read of `algorithms/<name>/pyproject.toml`, which wouldn't exist at all in a
-        # standalone `uv tool install` of the runner.
-        version = importlib.metadata.version(algorithm)
-    except importlib.metadata.PackageNotFoundError as exc:
-        raise NewStudyError(f"Algorithm package '{algorithm}' is not installed in this environment.") from exc
+    # The version this runner's own `images.lock` actually knows how to run --
+    # not a filesystem read of `algorithms/<name>/pyproject.toml` (wouldn't exist at
+    # all in a standalone `uv tool install`). Falls back to the installed package's
+    # own declared version only when there's no lock to consult at all (a dev/
+    # workspace install, before any release has happened in this checkout) or the
+    # lock doesn't mention this algorithm yet: otherwise a template generated from
+    # an install done straight off `main` (ahead of the last release) could name a
+    # version `run` then refuses (HANDOFF.md "current phase", work item 5).
+    images_lock = load_images_lock()
+    if images_lock is not None and algorithm in images_lock.images:
+        version = images_lock.images[algorithm]["version"]
+    else:
+        try:
+            version = importlib.metadata.version(algorithm)
+        except importlib.metadata.PackageNotFoundError as exc:
+            raise NewStudyError(
+                f"Algorithm package '{algorithm}' is not installed in this environment."
+            ) from exc
 
     lines = [
         f"study_format: {CURRENT_STUDY_FORMAT}",

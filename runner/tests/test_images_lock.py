@@ -1,3 +1,4 @@
+import importlib.metadata
 import json
 from unittest.mock import MagicMock
 
@@ -7,6 +8,7 @@ from v6run.images_lock import (
     ImagesLock,
     ImagesLockError,
     check_for_newer_release,
+    installed_runner_commit,
     load_images_lock,
     resolve_image_reference,
 )
@@ -51,6 +53,47 @@ def test_load_images_lock_against_the_real_bundled_file():
     assert "logistic_regression" in lock.images
     assert lock.images["logistic_regression"]["version"] == "0.2.0"
     assert lock.images["logistic_regression"]["digest"].startswith("sha256:")
+
+
+def test_installed_runner_commit_reads_the_vcs_commit_from_direct_url_json(monkeypatch):
+    direct_url = json.dumps(
+        {
+            "url": "https://github.com/mdw-nl/mdw-v6-algorithms.git",
+            "vcs_info": {"vcs": "git", "requested_revision": "main", "commit_id": "f" * 40},
+        }
+    )
+    fake_distribution = MagicMock()
+    fake_distribution.read_text.return_value = direct_url
+    monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", lambda _name: fake_distribution)
+
+    assert installed_runner_commit() == "f" * 40
+
+
+def test_installed_runner_commit_is_none_without_vcs_info(monkeypatch):
+    # An editable/workspace install's direct_url.json has `dir_info`, not `vcs_info`.
+    direct_url = json.dumps({"url": "file:///workspace/runner", "dir_info": {"editable": True}})
+    fake_distribution = MagicMock()
+    fake_distribution.read_text.return_value = direct_url
+    monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", lambda _name: fake_distribution)
+
+    assert installed_runner_commit() is None
+
+
+def test_installed_runner_commit_is_none_when_direct_url_json_is_absent(monkeypatch):
+    fake_distribution = MagicMock()
+    fake_distribution.read_text.return_value = None
+    monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", lambda _name: fake_distribution)
+
+    assert installed_runner_commit() is None
+
+
+def test_installed_runner_commit_is_none_when_package_metadata_is_missing(monkeypatch):
+    def _raise(_name):
+        raise importlib.metadata.PackageNotFoundError
+
+    monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", _raise)
+
+    assert installed_runner_commit() is None
 
 
 @pytest.fixture

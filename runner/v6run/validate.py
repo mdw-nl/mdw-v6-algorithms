@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from v6core.params import ParamsError, parse_params
 from v6run.discovery import ParamsModelNotFoundError, find_params_model
+from v6run.images_lock import ImagesLockError, load_images_lock, resolve_image_reference
 from v6run.study import Study, load_study
 
 
@@ -48,5 +49,16 @@ def validate(study_path: str) -> ValidationResult:
         parse_params(discovered.model, effective_params)
     except ParamsError as exc:
         problems.extend(exc.messages)
+
+    # Mirror `run`'s own image resolution (runstudy.py) so a study that `validate`
+    # passes can't then have `run` refuse it over a version `images.lock` doesn't
+    # have -- an explicit `image:` override bypasses the lock in both places.
+    if not study.image:
+        images_lock = load_images_lock()
+        if images_lock is not None:
+            try:
+                resolve_image_reference(images_lock, study.algorithm, study.version)
+            except ImagesLockError as exc:
+                problems.append(str(exc))
 
     return ValidationResult(ok=not problems, problems=problems, study=study)

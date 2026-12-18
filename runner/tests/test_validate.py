@@ -41,3 +41,29 @@ def test_unknown_algorithm_is_reported_not_raised(tmp_path, study_dict):
 
     assert not result.ok
     assert any("does_not_exist" in p for p in result.problems)
+
+
+def test_version_not_in_images_lock_is_reported_not_left_for_run_to_discover(tmp_path, study_dict):
+    # A study whose params are otherwise perfectly valid must still fail validate
+    # if `run` would refuse it later over an unreleased/mismatched version --
+    # `images.lock`'s real, committed `descriptive_statistics` entry is "0.1.0".
+    study_dict["version"] = "9.9.9"
+    path = tmp_path / "study.yaml"
+    path.write_text(yaml.safe_dump(study_dict))
+
+    result = validate(str(path))
+
+    assert not result.ok
+    assert any("9.9.9" in p for p in result.problems)
+
+
+def test_image_override_skips_the_images_lock_check(tmp_path, study_dict):
+    study_dict["version"] = "9.9.9"
+    study_dict["image"] = "ghcr.io/mdw-nl/mdw-v6-algorithms/dev/descriptive_statistics:sha-abc123"
+    path = tmp_path / "study.yaml"
+    path.write_text(yaml.safe_dump(study_dict))
+
+    result = validate(str(path))
+
+    assert result.ok
+    assert result.problems == []

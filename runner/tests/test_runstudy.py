@@ -33,6 +33,7 @@ _FAKE_IMAGES_LOCK = ImagesLock(
 def _default_images_lock(monkeypatch):
     monkeypatch.setattr("v6run.runstudy.load_images_lock", lambda: _FAKE_IMAGES_LOCK)
     monkeypatch.setattr("v6run.runstudy.check_for_newer_release", lambda _lock: None)
+    monkeypatch.setattr("v6run.runstudy.installed_runner_commit", lambda: "fake-commit-sha")
     return _FAKE_IMAGES_LOCK
 
 
@@ -201,6 +202,7 @@ def test_run_end_to_end_against_a_fake_server(study_file, tmp_path):
     written_run_info = json.loads((out_dir / "run_info.json").read_text())
     assert written_run_info == {
         "runner_version": "v9.9.9-test",
+        "runner_commit": "fake-commit-sha",
         "image": "ghcr.io/mdw-nl/mdw-v6-algorithms/descriptive_statistics@sha256:" + "f" * 64,
         "study_format": 1,
         "profile": "dev",

@@ -219,11 +219,12 @@ than the API. A study file always names a specific version, never `latest`.
 **The runner never upgrades a study file on its own** — not its image version, not
 its parameters. It resolves `algorithm`/`version` to an exact, digest-pinned image
 (`ghcr.io/.../<name>@sha256:...`) from its own bundled `images.lock`, records that
-resolved reference (plus the runner version, `study_format` and your profile name)
-in `run_info.json` alongside the results — so two runs of the same study file, same
-version, are verifiably the same image. If a study names a version this runner's
-`images.lock` doesn't have (an older study, or a typo), `run` refuses with a clear
-error rather than guessing; check [the releases page](https://github.com/mdw-nl/mdw-v6-algorithms/releases)
+resolved reference (plus the runner version, the exact commit it was installed from,
+`study_format` and your profile name) in `run_info.json` alongside the results — so
+two runs of the same study file, same version, are verifiably the same image. If a
+study names a version this runner's `images.lock` doesn't have (an older study, or
+a typo), `run` refuses with a clear error rather than guessing; check
+[the releases page](https://github.com/mdw-nl/mdw-v6-algorithms/releases)
 for the runner release that was current when that version was in use. Bumping
 `version` in a study file is always your own, explicit choice — a major version can
 rename parameters, and a released image is **never deleted**, even once a later

@@ -18,6 +18,13 @@ permissions:
 
 jobs:
   validate-version:
+    # workflow_dispatch can be run from any branch picked in the GitHub UI, not just
+    # main -- without this, a dispatch fired by mistake from a feature branch would
+    # push its unreviewed commit onto main (publish's final `git push origin
+    # HEAD:main`) and release it, or fail only after its images were already
+    # pushed to GHCR. Every other job `needs` this one (directly or transitively),
+    # so skipping it here skips the whole release.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.tag.outputs.tag }}

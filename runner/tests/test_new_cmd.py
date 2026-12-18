@@ -3,6 +3,7 @@ import importlib.metadata
 import pytest
 import yaml
 
+from v6run.images_lock import load_images_lock
 from v6run.new_cmd import NewStudyError, render_template, run_new
 from v6run.study import Study
 
@@ -13,8 +14,32 @@ def test_render_template_includes_the_envelope_fields():
     assert "study_format: 1" in content
     assert "profile: myproject" in content
     assert "algorithm: descriptive_statistics" in content
-    assert f"version: {importlib.metadata.version('descriptive_statistics')}" in content
     assert "output: results/descriptive_statistics" in content
+
+
+def test_render_template_takes_the_version_from_images_lock_not_the_installed_package():
+    # This repo's own bundled images.lock (real, committed by the v0.0.1-test
+    # release) names a version for descriptive_statistics -- `new` must prefer
+    # that over whatever happens to be installed, since that's the version `run`
+    # will actually accept (HANDOFF.md "current phase", work item 5).
+    lock = load_images_lock()
+    assert lock is not None
+    expected_version = lock.images["descriptive_statistics"]["version"]
+
+    content = render_template("descriptive_statistics", profile="dev")
+
+    assert f"version: {expected_version}" in content
+
+
+def test_render_template_falls_back_to_the_installed_version_when_lock_has_no_entry(monkeypatch):
+    from v6run.images_lock import ImagesLock
+
+    fake_lock = ImagesLock(repo_tag="v0.0.1-test", commit="deadbeef", images={})
+    monkeypatch.setattr("v6run.new_cmd.load_images_lock", lambda: fake_lock)
+
+    content = render_template("descriptive_statistics", profile="dev")
+
+    assert f"version: {importlib.metadata.version('descriptive_statistics')}" in content
 
 
 def test_render_template_skips_organizations_in_the_params_block():

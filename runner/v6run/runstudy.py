@@ -21,6 +21,7 @@ from v6core.task_input import build_task_input
 from v6run.images_lock import (
     ImagesLockError,
     check_for_newer_release,
+    installed_runner_commit,
     load_images_lock,
     resolve_image_reference,
 )
@@ -344,6 +345,10 @@ def run(
         json.dumps(
             {
                 "runner_version": images_lock.repo_tag if images_lock else None,
+                # The exact installed commit, not just the nearest release tag above
+                # -- that tag is stale for an install done straight off `main` if
+                # commits have landed there since the last release.
+                "runner_commit": installed_runner_commit(),
                 "image": image,
                 "study_format": study.study_format,
                 "profile": profile.name,

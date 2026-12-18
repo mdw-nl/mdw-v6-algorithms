@@ -66,12 +66,19 @@ jobs:
           images=$(make release-plan)
           echo "images=$images" >> "$GITHUB_OUTPUT"
           if [ "$images" = "[]" ]; then
-            echo "::error::No algorithm's version has changed since the last release -- nothing to release. Bump at least one algorithms/*/pyproject.toml version first."
-            exit 1
+            echo "No algorithm's version has changed since the last release -- this is a runner-only release (e.g. a v6run/v6core-only fix). Every example study is still smoke-tested below."
           fi
       - id: studies
         run: |
-          studies=$(make studies-json IMAGES='${{ steps.plan.outputs.images }}')
+          images='${{ steps.plan.outputs.images }}'
+          if [ "$images" = "[]" ]; then
+            # A runner-only release still has to prove the new runner works end to
+            # end, so smoke-test every example study, not none -- an empty plan
+            # would otherwise produce an empty matrix, which GitHub Actions itself
+            # refuses to run ("Matrix vector ... does not contain any values").
+            images=$(python3 release/build_images_lock.py algorithms)
+          fi
+          studies=$(make studies-json IMAGES="$images")
           echo "studies=$studies" >> "$GITHUB_OUTPUT"
 
   lint-and-test:
@@ -174,9 +181,24 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ needs.validate-version.outputs.tag }}" \
+          TAG="${{ needs.validate-version.outputs.tag }}"
+          PRERELEASE_FLAGS=()
+          # A semver pre-release suffix (-test, -rc.1, ...) lives before any '+'
+          # build-metadata component -- strip that off first, since build metadata
+          # is allowed to contain its own hyphens (e.g. "1.0.0+build-7" is a
+          # plain, non-pre-release version; validate-version's own regex admits
+          # it) and a bare `*-*` check would misfire on one.
+          if [[ "${TAG%%+*}" == *-* ]]; then
+            # Mark it as a GitHub pre-release, and not the repo's "Latest" release,
+            # so it's never what `images_lock.check_for_newer_release()` (which
+            # reads /releases/latest, already pre-release-aware) tells a researcher
+            # to upgrade to, and never shown as "Latest" in the GitHub UI either.
+            PRERELEASE_FLAGS=(--prerelease --latest=false)
+          fi
+          gh release create "$TAG" \
             --draft \
-            --title "${{ needs.validate-version.outputs.tag }}" \
+            "${PRERELEASE_FLAGS[@]}" \
+            --title "$TAG" \
             --notes "Images released this version: ${{ needs.release-plan.outputs.images }}. See each image's own CHANGELOG.md for what changed." \
             runner/v6run/images.lock
-          gh release edit "${{ needs.validate-version.outputs.tag }}" --draft=false
+          gh release edit "$TAG" --draft=false

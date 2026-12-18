@@ -102,6 +102,28 @@ def test_build_lock_carries_forward_unchanged_and_releases_the_rest(fake_repo):
     assert new_lock["commit"] == "abc123"
 
 
+def test_build_lock_with_an_empty_plan_is_a_runner_only_release(fake_repo):
+    # A release where no algorithm's version changed (e.g. a runner-only release,
+    # HANDOFF.md "current phase" work item 8a) must still carry every entry forward
+    # unchanged and write the new repo_tag/commit -- it's a normal case, not an
+    # error, and `release.yml` no longer refuses it.
+    previous = {
+        "format": 1,
+        "images": {
+            "alpha_algo": {"version": "1.0.0", "digest": "sha256:" + "a" * 64},
+            "beta_algo": {"version": "2.3.0", "digest": "sha256:" + "b" * 64},
+        },
+    }
+
+    with patch.object(bil, "build_and_push") as fake_build:
+        new_lock = bil.build_lock("ghcr.io/org/repo", previous, commit="def456", repo_tag="v1.1.0")
+
+    fake_build.assert_not_called()
+    assert new_lock["images"] == previous["images"]
+    assert new_lock["repo_tag"] == "v1.1.0"
+    assert new_lock["commit"] == "def456"
+
+
 def test_build_lock_raises_clearly_when_an_unreleased_algorithm_has_no_lock_entry(fake_repo):
     # Forces `plan()` to say "nothing needs releasing" (not reachable through a real
     # `previous_lock`, which would naturally include alpha_algo in the plan when its

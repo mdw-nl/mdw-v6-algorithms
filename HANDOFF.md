@@ -268,8 +268,9 @@ possible without a second real release: a study with no `image:` override resolv
 to the real `v0.0.1-test` digest and actually ran against the live dev network, its
 nodes pulling the real public GHCR image over the internet for the first time.
 Only item 8 remains -- the first *real* release, as opposed to this throwaway
-`-test` one, explicitly scoped to the user, not an agent (see "Still unimplemented /
-open" below). Also did an unplanned but requested CI improvement: smoke testing now
+`-test` one. **Start at item 8 below**: it has agent steps a–c first (including a
+real blocker: `release.yml` can't yet do a runner-only release), then user-only
+step d, then agent step e. Also did an unplanned but requested CI improvement: smoke testing now
 splits per example study, not per algorithm (see "New gotchas").
 
 0. ~~Update AGENTS.md~~ **Done.** §9.4/§9.5/§11/§11.1 now describe uv-only install,
@@ -500,9 +501,19 @@ splits per example study, not per algorithm (see "New gotchas").
      and it completed (`PARTIAL`, `delta` timing out as designed, same as every
      other smoke run). `run_info.json`'s contents were inspected directly and
      matched expectations exactly (real runner version, real digest-pinned
-     image, real server version). `v6run list` against the real installed
-     `v0.0.1-test` tag (not the dev workspace) printed all six algorithms with
+     image, real server version). `v6run list` printed all six algorithms with
      real digests.
+   - **Correction (2026-12-18):** this paragraph originally said all of this was
+     checked "against the real installed `v0.0.1-test` tag". That can't be right:
+     `v0.0.1-test`'s release commit (`dcc3594`) only adds `images.lock` itself --
+     `runner/v6run/images_lock.py` (the code `v6run list`/`resolve_image_reference`
+     need) didn't exist until the later `dd8f3cb` ("Wire images.lock into the
+     runner"), confirmed directly from `git log -- runner/v6run/images_lock.py`
+     against the tag's commit. This was almost certainly an install from `main`
+     (which had both the new code and, by then, the same `images.lock` data the
+     `v0.0.1-test` release had written) -- not literally the `v0.0.1-test` git tag.
+     The digests and behaviour checked were still real; only "which ref was
+     installed" was misstated.
 6. ~~**`v6run new`**~~ **Done** ("do" 12; `study_format`, "do" 13, was already done as
    part of item 2). New `v6run/new_cmd.py`: reads the algorithm's own params model
    (`v6run.discovery.find_params_model` -- the same one `validate` uses, so there's no
@@ -535,10 +546,113 @@ splits per example study, not per algorithm (see "New gotchas").
    (confirmed with PyYAML: "found unknown escape character") -- fixed to
    single-quoted (`'^ghcr\.io/...'`) everywhere it appeared; never caught before
    because none of these three files are ever actually parsed as YAML.
-8. **First real release:** tag `v1.0.0` (or whatever the user picks), then install it
-   on a clean machine with only `uv` and `git`, and run one study per algorithm
-   against the dev network from that install. The user's own real collaboration is
-   the final check, run by the user, not by an agent.
+8. **First real release.** Not done yet. Steps a–c are agent work; d is the user's;
+   e is agent work again after the user has run the release. Do them in this order.
+
+   **Already done for this item** (commit `1545e3b`, 2026-12-18):
+   - `release.yml` refuses to run unless dispatched from `main`
+     (`if: github.ref == 'refs/heads/main'` on `validate-version`).
+   - `v6run validate` checks the study's version against `images.lock`, the same
+     check `run` makes.
+   - `v6run new` takes the version from `images.lock`, falling back to the installed
+     package only when there's no lock.
+   - `run_info.json` records `runner_commit` (from `direct_url.json`) next to
+     `runner_version`.
+
+   Not recorded here before, so recorded now.
+
+   **Why the first release isn't just "run release.yml":**
+   - **`v0.0.1-test` must never be given to researchers.** It was tagged *before* item
+     5, so its runner doesn't read `images.lock` and still has the old
+     `f"{algorithm}:{version}"` fallback, which makes a node pull from Docker Hub.
+     Earlier notes in item 5 say `v6run list` was checked "against the real installed
+     `v0.0.1-test` tag"; that can't be right, since the tag has no
+     `runner/v6run/images_lock.py`. It was almost certainly an install from `main`.
+   - **The blocker:** the first real release is runner-only. Every algorithm version
+     already matches `images.lock`, so `make release-plan` returns `[]` (checked
+     2026-12-18). `release.yml`'s `release-plan` job then stops with "nothing to
+     release". Don't work around this by bumping an algorithm version without a code
+     change. That publishes a fake new image version, the rebuild may pull newer
+     dependencies and shift results, and the new runner would refuse every study
+     written for the old version. Fix the workflow instead (step a).
+
+   **a.** ~~Allow a release with no changed images~~ **Done.**
+   - **`release-plan`:** the empty-plan `exit 1` is gone; an empty plan now just
+     prints that this is a runner-only release and carries on.
+   - **`smoke`:** when the plan is empty, the `studies` step now runs
+     `release/build_images_lock.py algorithms` (new subcommand, prints every
+     algorithm name -- `plan`'s sibling, not a variant of it) instead of the empty
+     `images` list, so `make studies-json` expands to every example study, not
+     none -- this is also what sidesteps GitHub's empty-matrix failure ("Matrix
+     vector … does not contain any values"). **Went with the simplest option**, not
+     the "test against already-released digests" alternative this item originally
+     floated: every example study already pins its own `image:` override to the
+     locally-built dev image (confirmed: `examples/studies/*.yaml` all set
+     `image: localhost:5151/<name>:dev`), so CI smoke testing has never actually
+     exercised `images.lock` resolution at all, release or not -- that's a
+     pre-existing, separate gap, not something to paper over by inventing a new
+     "smoke without the override" code path just for the empty-plan case. The
+     `images.lock` resolution path a runner-only release actually needs to prove
+     out is covered by step e below instead, against a real clean install.
+   - **`publish`:** unchanged, as expected -- `build_lock` already carried forward
+     every entry correctly, and `verify-public` with an empty `--images '[]'`
+     already prints "All 0 image(s) pullable anonymously." and exits 0.
+   - **Tests:** `release/tests/test_build_images_lock.py::
+     test_build_lock_with_an_empty_plan_is_a_runner_only_release` -- every existing
+     entry carried forward unchanged, `build_and_push` never called, new
+     `repo_tag`/`commit` written.
+
+   **b.** ~~Mark pre-release versions as pre-releases~~ **Done.** `gh release create`
+   now adds `--prerelease --latest=false` whenever the tag's pre-release component
+   (everything before a `+`, stripped first) contains a `-`. Build metadata (after
+   the `+`) is allowed its own hyphens by semver (`1.0.0+build-7` is a plain,
+   non-pre-release version, and `validate-version`'s own regex admits it) -- a bare
+   `*-*` check on the whole tag would have misfired on one of those. **Not yet
+   verified against a real `gh` CLI** (none available in this sandbox): confirm
+   `--latest=false` is accepted (`gh release create --help | grep latest`) before
+   ever cutting a `-rc`/`-test` tag. It won't trigger on a plain `X.Y.Z` tag like
+   the first real release's, so this doesn't block item 8d/8e.
+
+   **c.** ~~Small doc fixes~~ **Done.** AGENTS.md §11.1's `release.yml` row now
+   describes the pre-release-suffix regex, the runner-only-release case, and the
+   `--prerelease --latest=false` flag; §11 has a new rule spelling out that a
+   `v6core`/`docker/` change only reaches a published image once that image's own
+   version is bumped (release-plan has no other way to know it's affected); item 5
+   above now has a correction note instead of the wrong `v0.0.1-test` claim.
+
+   Steps a-c: `make lint`/`make test` green, committed 2026-12-18 (see git log).
+   **Not yet exercised live** -- `make release-plan` returning `[]` today means
+   the first real release (step d) is also the first live run of the `studies`
+   step's empty-plan branch and `build_lock`'s empty-plan path; watch the
+   `release-plan`/`studies` step output when it runs. **Stop here: step d is the
+   user's.**
+
+   **d. The user does these (an agent must not):**
+   1. Mark `v0.0.1-test` as a **pre-release** in the GitHub UI, **before** step 2:
+      once immutable releases are on, only the title and notes of a published
+      release can be edited.
+   2. Turn on **immutable releases**: repo (or org) Settings → Releases → "Enable
+      release immutability". It only applies to releases made afterwards.
+   3. Pick the version (suggestion: `1.0.0`) and run `release.yml` from `main`
+      (Actions → Release → Run workflow).
+
+   **e. After the release (agent):**
+   - Install exactly as a researcher would, on a clean environment with only `uv`
+     and `git` and nothing from the workspace on `PATH`:
+     `uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<version>#subdirectory=runner"`.
+   - Check:
+     - `v6run list` shows `v<version>` and the six digests;
+     - `v6run new` writes the lock's versions;
+     - one study per algorithm, **with no `image:` override**, runs against the dev
+       network;
+     - each `run_info.json` has the right `runner_version`, `runner_commit` and
+       digest-pinned image.
+   - Update the install examples in README.md from `@v<semver>` to the real tag, and
+     record the result here.
+   - **The user's own real, encrypted, 2FA collaboration is the final check, run by
+     the user, not by an agent.** It's the first time the key-mismatch guard, the
+     encryption setup and the 2FA prompts meet a real server (all three are built
+     from vantage6's source and unit-tested, but never run live).
 
 ### README rewrite (work item 7): what it must cover
 

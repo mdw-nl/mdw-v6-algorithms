@@ -16,6 +16,11 @@ Subcommands:
   plan           -- print the JSON list of algorithm names this release needs to
                      build+push (cheap, no docker needed -- used to build the
                      smoke-test matrix before anything expensive happens).
+  algorithms     -- print the JSON list of every algorithm name, release plan or
+                     not. Used when `plan` is empty (a runner-only release, e.g.
+                     a release with no algorithm version bump): the smoke matrix
+                     still has to cover every example study, not none, or it's an
+                     empty matrix, which GitHub Actions itself refuses to run.
   build          -- do the real work: build, push, and write the new lock file.
   verify-public  -- confirm a list of images can be pulled with no registry
                      credentials at all (AGENTS.md §11.1: images must be public).
@@ -254,6 +259,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     plan_parser.add_argument("--previous-lock", default=str(DEFAULT_LOCK_PATH))
 
+    sub.add_parser("algorithms", help="Print the JSON list of every algorithm name.")
+
     build_parser = sub.add_parser("build", help="Build, push, and write the new images.lock.")
     build_parser.add_argument("--repository", required=True, help="e.g. ghcr.io/mdw-nl/mdw-v6-algorithms")
     build_parser.add_argument("--repo-tag", required=True, help="e.g. v1.0.0")
@@ -271,6 +278,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "plan":
         previous = load_lock(Path(args.previous_lock))
         print(json.dumps(plan(previous)))
+        return 0
+
+    if args.command == "algorithms":
+        print(json.dumps(algorithm_names()))
         return 0
 
     if args.command == "build":

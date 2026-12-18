@@ -1,5 +1,6 @@
 import importlib.metadata
 import json
+import re
 from unittest.mock import MagicMock
 
 import pytest
@@ -44,14 +45,17 @@ def test_load_images_lock_parses_a_bundled_file(monkeypatch):
 
 
 def test_load_images_lock_against_the_real_bundled_file():
-    # This repo's own runner/v6run/images.lock, written by the real v0.0.1-test
-    # release -- not a fabricated fixture, confirms the actual packaged file
-    # parses with this exact schema.
+    # This repo's own runner/v6run/images.lock, written by a real release (as of
+    # writing, v1.0.0) -- not a fabricated fixture, confirms the actual packaged
+    # file parses with this exact schema. Checks shape, not an exact pinned
+    # version/tag: those change on every release, which would otherwise make this
+    # test fail on a schedule unrelated to anything it's actually meant to catch.
     lock = load_images_lock()
     assert lock is not None
-    assert lock.repo_tag == "v0.0.1-test"
+    assert lock.repo_tag is not None
+    assert re.fullmatch(r"v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?", lock.repo_tag)
     assert "logistic_regression" in lock.images
-    assert lock.images["logistic_regression"]["version"] == "0.2.0"
+    assert re.fullmatch(r"\d+\.\d+\.\d+", lock.images["logistic_regression"]["version"])
     assert lock.images["logistic_regression"]["digest"].startswith("sha256:")
 
 

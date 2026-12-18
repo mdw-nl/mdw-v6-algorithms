@@ -627,32 +627,63 @@ splits per example study, not per algorithm (see "New gotchas").
    `release-plan`/`studies` step output when it runs. **Stop here: step d is the
    user's.**
 
-   **d. The user does these (an agent must not):**
-   1. Mark `v0.0.1-test` as a **pre-release** in the GitHub UI, **before** step 2:
-      once immutable releases are on, only the title and notes of a published
-      release can be edited.
-   2. Turn on **immutable releases**: repo (or org) Settings → Releases → "Enable
-      release immutability". It only applies to releases made afterwards.
-   3. Pick the version (suggestion: `1.0.0`) and run `release.yml` from `main`
-      (Actions → Release → Run workflow).
+   **d.** ~~The user does these~~ **Done, 2026-12-18.** `v1.0.0` released from `main`
+   at `6f81e82` (step a-c's commit) by the user. The release commit `4bd057a`
+   ("Release v1.0.0: update images.lock") carries `images.lock` with `commit:
+   6f81e82...` and `repo_tag: v1.0.0`, same six digests as `v0.0.1-test`
+   (unchanged, as expected for a runner-only release) -- this, plus `publish`
+   needing `smoke` to pass first, implies step a's empty-plan path (the
+   `release-plan`/`studies` steps' new branches, and `build_lock`'s carry-forward)
+   ran correctly end to end; the workflow's own run logs weren't inspected
+   directly (no `gh`/network access from this agent's sandbox). Tag and release
+   are both at `4bd057a`.
 
-   **e. After the release (agent):**
-   - Install exactly as a researcher would, on a clean environment with only `uv`
-     and `git` and nothing from the workspace on `PATH`:
-     `uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<version>#subdirectory=runner"`.
-   - Check:
-     - `v6run list` shows `v<version>` and the six digests;
-     - `v6run new` writes the lock's versions;
-     - one study per algorithm, **with no `image:` override**, runs against the dev
-       network;
-     - each `run_info.json` has the right `runner_version`, `runner_commit` and
-       digest-pinned image.
-   - Update the install examples in README.md from `@v<semver>` to the real tag, and
-     record the result here.
-   - **The user's own real, encrypted, 2FA collaboration is the final check, run by
-     the user, not by an agent.** It's the first time the key-mismatch guard, the
-     encryption setup and the 2FA prompts meet a real server (all three are built
-     from vantage6's source and unit-tested, but never run live).
+   **e.** ~~After the release~~ **Done, 2026-12-18.** Installed exactly as a
+   researcher would, in an isolated `UV_TOOL_DIR`/`UV_TOOL_BIN_DIR` under `/tmp`
+   with nothing from the workspace on `PATH`:
+   `uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v1.0.0#subdirectory=runner"`
+   (resolved to commit `4bd057a0c6f98b1a7582eb0b0cd4b5d1979865fe`, the tag's commit,
+   as expected -- this VM has no SSH key for `origin`, so this used the public
+   `https://github.com/...` URL, same as any researcher without push access).
+   - `v6run list` printed `v1.0.0` and the real six digests from the committed
+     `images.lock`, matching it exactly.
+   - `v6run new <algorithm>` for all six wrote the lock's own version for each
+     (`cox_regression`/`descriptive_statistics`/`kaplan_meier`/`linear_regression`
+     0.1.0, `logistic_regression` 0.2.0, `poisson_regression` 0.1.1), not the
+     installed package's own declared version -- confirms work item 5's fix.
+   - All **seven** example studies (`make net-up`, then each study with its
+     `image:` override stripped, run through the isolated `v6run`) ran against the
+     real dev network, **with no `image:` override**, so every node resolved and
+     pulled its algorithm straight from `ghcr.io` over the internet (not the local
+     dev registry) -- confirmed from each node's own log line, e.g. `Retrieving
+     latest image: 'ghcr.io/mdw-nl/mdw-v6-algorithms/cox_regression@sha256:3a1f...'`.
+     All seven finished `PARTIAL` (`delta` failing with `TIMEOUT`, by design --
+     it's registered with no node, same as every other smoke run in this repo).
+     `logistic_regression_admm` took noticeably longer than the other six
+     (several multiples of their runtime -- no exact figure recorded, since the
+     dev network's containers were already torn down by the time this was
+     written up), consistent with this item's own CI-timing note above; the
+     other six each finished within a couple of minutes. Every `run_info.json`
+     had `"runner_version":
+     "v1.0.0"`, `"runner_commit": "4bd057a0c6f98b1a7582eb0b0cd4b5d1979865fe"`, and
+     its algorithm's real digest-pinned `ghcr.io` image reference -- exactly the
+     three fields work items a-c (this session's pre-release fixes) added or
+     changed. `make net-down` afterward to clean up.
+   - README.md's primary install command now reads `@v1.0.0` instead of the old
+     `@v<semver>` placeholder (the no-release-tag-yet callout that used to sit
+     below it is gone, since a tag now exists); the generic `@v<newer-semver>`/
+     `@v<older-semver>` upgrade/downgrade examples are deliberately left as
+     patterns, not pinned to `v1.0.0`.
+   - **Not done here, by design: the user's own real, encrypted, 2FA
+     collaboration.** That's still the final check, run by the user, not by an
+     agent -- it's the first time the key-mismatch guard, the encryption setup and
+     the 2FA prompts meet a real server (all three are built from vantage6's
+     source and unit-tested, but never run live).
+
+   **Everything in HANDOFF.md's "current phase" an agent can verify is now done**
+   (work items 0-8, steps a-e). The phase itself isn't closed yet: the user's own
+   real, encrypted, 2FA collaboration above is the one check nothing here
+   substitutes for, and is still open.
 
 ### README rewrite (work item 7): what it must cover
 
@@ -988,6 +1019,21 @@ what's already built:
 
 ## New gotchas (found this session, on top of the ones below)
 
+- **A test pinned to `images.lock`'s exact `repo_tag`/versions fails at the
+  release commit itself, permanently.** `release.yml`'s `publish` job rewrites
+  `runner/v6run/images.lock` and commits it (`4bd057a`, "Release v1.0.0: update
+  images.lock") *after* `lint-and-test` already ran against the pre-release tree
+  -- so that commit, which the release tag points at, never has its own tests
+  run against its own `images.lock`. `test_load_images_lock_against_the_real_
+  bundled_file` (`runner/tests/test_images_lock.py`) used to assert the exact
+  `repo_tag` (`"v0.0.1-test"`) and `logistic_regression`'s exact version
+  (`"0.2.0"`) -- both went stale the moment `v1.0.0` landed, main briefly having
+  a commit with a known-failing test. Fixed forward by making the assertions
+  structural (regex-shaped `repo_tag`/version, not a pinned value) -- this
+  test's own docstring already said it's there to confirm the bundled file
+  *parses with this exact schema*, not to pin a specific release's content.
+  **Don't re-pin this (or any future test like it) to an exact `images.lock`
+  value** -- it will fail at every release's own commit, not just this one.
 - **Smoke testing is now split per example study, not per algorithm, in both
   `ci.yml` and `release.yml`.** `logistic_regression`'s smoke job used to run
   *both* its example studies (IRLS, then ADMM) sequentially inside one matrix job

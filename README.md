@@ -40,7 +40,7 @@ Then install `v6run`, pinned to a release tag (never a branch, for a real study 
 see **Versions and reproducibility** below):
 
 ```bash
-uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<semver>#subdirectory=runner"
+uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v1.0.0#subdirectory=runner"
 ```
 
 This also needs `git` (uv shells out to it to fetch the tag). To move to a newer
@@ -56,11 +56,6 @@ To run one study against an *older* release without changing your normal install
 ```bash
 uvx --from "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<older-semver>#subdirectory=runner" v6run run study.yaml
 ```
-
-> No release tag exists yet — see [`HANDOFF.md`](HANDOFF.md) for status. Until then,
-> replace `@v<semver>` with `@main` to try the runner against the local dev network
-> (see **For developers** below), understanding that `main` is not pinned or
-> reproducible.
 
 ## One-time setup: `v6run init`
 

@@ -1,5 +1,5 @@
 {
-  "commit": "19f66555f18da663ea96d0587c33645a347ff9b5",
+  "commit": "6f81e82f53265353c655e6dbabfdaf42043806b3",
   "format": 1,
   "images": {
     "cox_regression": {
@@ -27,5 +27,5 @@
       "version": "0.1.1"
     }
   },
-  "repo_tag": "v0.0.1-test"
+  "repo_tag": "v1.0.0"
 }

@@ -1,31 +1,31 @@
 {
-  "commit": "6f81e82f53265353c655e6dbabfdaf42043806b3",
+  "commit": "d5e85c2ba4f6fc95eb543cf07cce6b761f7339da",
   "format": 1,
   "images": {
     "cox_regression": {
-      "digest": "sha256:3a1fdc9460ba84af224f5d4a98189a3cba93c17fed1040be94457d3d94806042",
-      "version": "0.1.0"
+      "digest": "sha256:e23cb267ba3a37d677d8250e49b77bdb9ebf42d34a009370dc290f4f96f7e5b7",
+      "version": "0.1.1"
     },
     "descriptive_statistics": {
-      "digest": "sha256:298585bde4e5d33c9cca865a8b2224ebbb67ac6bebe2fc8addbab156ebf7e342",
-      "version": "0.1.0"
-    },
-    "kaplan_meier": {
-      "digest": "sha256:b44eaf071e38be47c5780abe2625b49273b9cb9f559126f2d99072daa4e48c8d",
-      "version": "0.1.0"
-    },
-    "linear_regression": {
-      "digest": "sha256:bb48b825c43c10633d2e32210c6713d26c8233fbe2a697a78499b2ef683b5095",
-      "version": "0.1.0"
-    },
-    "logistic_regression": {
-      "digest": "sha256:7fc9de7487b41d0ebc60947c28ebc6f32fbd24fd0708f61fabaf558ac4cafce7",
+      "digest": "sha256:486c7d7fa4b9ae4b40a926e6aaf8614fc3e7458a9af494e834c621877566d811",
       "version": "0.2.0"
     },
-    "poisson_regression": {
-      "digest": "sha256:cee28d060a8cecf63bd1289dd90011722a3835430658f446296f14749409e8ed",
+    "kaplan_meier": {
+      "digest": "sha256:c9d8731989342d7d87020ebe744d15ba7b16207a365c394587f9fae5c152c32d",
       "version": "0.1.1"
+    },
+    "linear_regression": {
+      "digest": "sha256:9a7b004afde2d830b0e2514eaf4dfddf38654eb56aa0951d1de758a8b76e9a43",
+      "version": "0.1.1"
+    },
+    "logistic_regression": {
+      "digest": "sha256:5c29d6e755f47c370a5e493b0ca9c594113bc3ab2138f6d07cb018fa2b374b19",
+      "version": "0.2.1"
+    },
+    "poisson_regression": {
+      "digest": "sha256:014141fb11a7d275427dc2a7ebf7e39ba77f5fde1bf797c77e1603813cffc0f3",
+      "version": "0.1.2"
     }
   },
-  "repo_tag": "v1.0.0"
+  "repo_tag": "v1.1.0"
 }

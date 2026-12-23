@@ -74,27 +74,13 @@ Also ask the node admins whether they have
 
 You need `git` and [`uv`](https://docs.astral.sh/uv/). You don't need Docker.
 
-**1. Install `uv`**
-
-```bash
-# macOS / Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-```powershell
-# Windows
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-Open a new terminal afterwards.
-
-**2. Install `v6run`**
+**1. Install `v6run`**
 
 ```bash
 uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v1.1.0#subdirectory=runner"
 ```
 
-**3. Check that it works**
+**2. Check that it works**
 
 ```bash
 v6run list
@@ -141,9 +127,6 @@ It worked if you see:
 Test login succeeded: credentials, collaboration and organization all resolved.
 ```
 
-**Don't know the exact collaboration name?** Fill in any name and run the test. The error
-lists the names you can choose from. Organization names work the same way.
-
 **Need to change something later?** Run `v6run init myproject` again, or edit the profile
 file. `v6run init` prints its location at the start:
 
@@ -155,7 +138,7 @@ file. `v6run init` prints its location at the start:
 
 ## Security: passwords, keys and 2FA
 
-There are three different secrets. They are easy to mix up:
+There are three different secrets:
 
 | Secret | What it's for | Do you use it with `v6run`? |
 |---|---|---|
@@ -163,8 +146,6 @@ There are three different secrets. They are easy to mix up:
 | **Private key** (a `.pem` file) | Reading encrypted results. Shared by your organization and its node | Yes, you give its location |
 | **API key** | Lets a *node* log in | **No.** It stays in the node config |
 
-Never share any of them by plain email or chat, or with an AI assistant. If one does get
-out, change your password or tell your node admin straight away.
 
 ### Your password
 

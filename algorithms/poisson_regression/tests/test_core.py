@@ -158,6 +158,16 @@ def test_fault_isolation_non_numeric_column_fails_the_whole_node(broken_df):
     assert exc_info.value.code == "NON_NUMERIC"
 
 
+def test_fault_isolation_non_numeric_error_does_not_echo_the_offending_value():
+    # HANDOFF.md fix 1a: the researcher could read pandas' own coercion error, which
+    # names the cell, in the subtask result.
+    sentinel = "J. Jansen 12-03-1961"
+    df = pd.DataFrame({"age": [1.0, 2.0, sentinel], OUTCOME_COL: [1.0, 2.0, 3.0]})
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_row_stats(df, ["age"], OUTCOME_COL, None, None, MIN_ROWS, MIN_ROWS_PER_PARAMETER)
+    assert sentinel not in exc_info.value.message
+
+
 def test_fault_isolation_negative_count_outcome_is_invalid_value():
     df = pd.DataFrame({"age": [1.0, 2.0, 3.0], "num_visits": [1.0, -2.0, 3.0]})
     with pytest.raises(AlgorithmError) as exc_info:

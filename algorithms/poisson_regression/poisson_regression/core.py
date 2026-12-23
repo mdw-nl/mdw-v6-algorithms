@@ -51,9 +51,7 @@ def _clean_data(
     try:
         numeric_df = working[columns].apply(pd.to_numeric, errors="raise")
     except (ValueError, TypeError) as exc:
-        raise AlgorithmError(
-            "NON_NUMERIC", "node", f"Column(s) {columns} must all be numeric ({exc})"
-        ) from exc
+        raise AlgorithmError("NON_NUMERIC", "node", f"Column(s) {columns} must all be numeric") from exc
 
     clean = numeric_df.dropna()
     y = clean[outcome_col]

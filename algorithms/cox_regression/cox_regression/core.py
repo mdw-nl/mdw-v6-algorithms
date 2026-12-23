@@ -52,18 +52,14 @@ def _numeric_or_raise(series: pd.Series, column_name: str) -> pd.Series:
     try:
         return pd.to_numeric(series, errors="raise")
     except (ValueError, TypeError) as exc:
-        raise AlgorithmError(
-            "NON_NUMERIC", "node", f"Column '{column_name}' must be numeric ({exc})"
-        ) from exc
+        raise AlgorithmError("NON_NUMERIC", "node", f"Column '{column_name}' must be numeric") from exc
 
 
 def _numeric_columns_or_raise(df: pd.DataFrame, columns: list[str]) -> pd.DataFrame:
     try:
         return df[columns].apply(pd.to_numeric, errors="raise")
     except (ValueError, TypeError) as exc:
-        raise AlgorithmError(
-            "NON_NUMERIC", "node", f"Column(s) {columns} must all be numeric ({exc})"
-        ) from exc
+        raise AlgorithmError("NON_NUMERIC", "node", f"Column(s) {columns} must all be numeric") from exc
 
 
 def local_event_times(

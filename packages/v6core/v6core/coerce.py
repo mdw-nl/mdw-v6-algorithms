@@ -102,7 +102,7 @@ def derive_binary_outcome(series: pd.Series, representation: dict | None, column
         raise AlgorithmError(
             "NON_NUMERIC",
             f"column:{column_name}",
-            f"'{column_name}' is not numeric ({exc}); if it isn't already binary (0/1), derive it "
+            f"'{column_name}' is not numeric; if it isn't already binary (0/1), derive it "
             "with 'outcome_representation', e.g. {'mode': 'presence'} if the value's presence/"
             "absence indicates the event",
         ) from exc
@@ -113,7 +113,7 @@ def derive_binary_outcome(series: pd.Series, representation: dict | None, column
         raise AlgorithmError(
             "NON_BINARY",
             f"column:{column_name}",
-            f"'{column_name}' contains non-binary value(s) {bad_values[:5]} "
+            f"'{column_name}' contains {len(bad_values)} distinct non-binary value(s) "
             f"(outcome_representation={representation!r}); derive it to 0/1 first, e.g. "
             "{'mode': 'equals', 'positive_value': ...} or {'mode': 'isin', 'positive_values': [...]}",
         )

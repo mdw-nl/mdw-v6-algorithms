@@ -212,6 +212,16 @@ def test_fault_isolation_non_numeric_time_column_fails_the_whole_node(broken_df)
     assert exc_info.value.code == "NON_NUMERIC"
 
 
+def test_fault_isolation_non_numeric_time_column_error_does_not_echo_the_offending_value():
+    # HANDOFF.md fix 1a: the researcher could read pandas' own coercion error, which
+    # names the cell, in the subtask result.
+    sentinel = "J. Jansen 12-03-1961"
+    df = pd.DataFrame({TIME_COL: [1.0, 2.0, sentinel], EVENT_COL: [1, 0, 1]})
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_event_times(df, TIME_COL, EVENT_COL, None, None, 0, 0, 1, 0)
+    assert sentinel not in exc_info.value.message
+
+
 def test_fault_isolation_missing_predictor_column_fails_the_whole_node_in_phase_2(healthy_df):
     with pytest.raises(AlgorithmError) as exc_info:
         core.local_summed_z(healthy_df, EVENT_COL, None, ["does_not_exist"], None)
@@ -222,6 +232,18 @@ def test_fault_isolation_non_numeric_predictor_fails_the_whole_node_in_phase_3(h
     with pytest.raises(AlgorithmError) as exc_info:
         core.local_iteration_round(healthy_df, TIME_COL, ["sex"], None, [0.0], [10.0], [0.0], [1.0])
     assert exc_info.value.code == "NON_NUMERIC"
+
+
+def test_fault_isolation_non_numeric_predictor_error_does_not_echo_the_offending_value_in_phase_3(healthy_df):
+    # HANDOFF.md fix 1a: the researcher could read pandas' own coercion error, which
+    # names the cell, in the subtask result.
+    sentinel = "J. Jansen 12-03-1961"
+    df = healthy_df.copy()
+    df["age"] = df["age"].astype(object)
+    df.loc[df.index[0], "age"] = sentinel
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_iteration_round(df, TIME_COL, ["age"], None, [0.0], [10.0], [0.0], [1.0])
+    assert sentinel not in exc_info.value.message
 
 
 def test_fault_isolation_empty_after_filter_raises_whole_node_error(healthy_df):

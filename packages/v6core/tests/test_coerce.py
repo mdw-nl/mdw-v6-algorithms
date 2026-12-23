@@ -110,3 +110,24 @@ def test_derive_binary_outcome_nan_is_preserved_through_representation_for_later
     series = pd.Series(["dead", None, "alive"])
     result = derive_binary_outcome(series, {"mode": "equals", "positive_value": "dead"}, "status")
     assert result.isna().tolist() == [False, True, False]
+
+
+def test_derive_binary_outcome_non_numeric_error_does_not_echo_the_offending_value():
+    # HANDOFF.md fix 1a: pandas' own coercion error names the cell; the raised
+    # message must not pass it on.
+    sentinel = "J. Jansen 12-03-1961"
+    series = pd.Series([sentinel, "alive"])
+    with pytest.raises(AlgorithmError) as exc_info:
+        derive_binary_outcome(series, None, "event")
+    assert exc_info.value.code == "NON_NUMERIC"
+    assert sentinel not in exc_info.value.message
+
+
+def test_derive_binary_outcome_non_binary_error_reports_a_count_not_the_values():
+    series = pd.Series([0, 1, 42, 99])
+    with pytest.raises(AlgorithmError) as exc_info:
+        derive_binary_outcome(series, None, "event")
+    assert exc_info.value.code == "NON_BINARY"
+    assert "42" not in exc_info.value.message
+    assert "99" not in exc_info.value.message
+    assert "2" in exc_info.value.message  # the distinct-value count, not the values

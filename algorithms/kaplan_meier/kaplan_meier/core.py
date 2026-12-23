@@ -43,7 +43,7 @@ def _clean_time_event(
     try:
         time = pd.to_numeric(working[time_col], errors="raise")
     except (ValueError, TypeError) as exc:
-        raise AlgorithmError("NON_NUMERIC", "node", f"Column '{time_col}' must be numeric ({exc})") from exc
+        raise AlgorithmError("NON_NUMERIC", "node", f"Column '{time_col}' must be numeric") from exc
 
     event = derive_binary_outcome(working[event_col], event_representation, event_col)
     clean = pd.concat([time.rename(time_col), event.rename(event_col)], axis=1).dropna()

@@ -71,7 +71,7 @@ def _clean_data(
         predictors = working[predictor_cols].apply(pd.to_numeric, errors="raise")
     except (ValueError, TypeError) as exc:
         raise AlgorithmError(
-            "NON_NUMERIC", "node", f"Column(s) {predictor_cols} must all be numeric ({exc})"
+            "NON_NUMERIC", "node", f"Column(s) {predictor_cols} must all be numeric"
         ) from exc
 
     outcome = derive_binary_outcome(working[outcome_col], outcome_representation, outcome_col)

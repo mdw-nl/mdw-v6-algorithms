@@ -81,3 +81,27 @@ def test_safe_federated_scrubs_unexpected_exceptions():
     assert error["code"] == "INTERNAL_ERROR"
     assert "42" not in error["message"]
     assert "secret" not in error["message"]
+
+
+def test_safe_federated_unexpected_exception_is_scrubbed_in_the_server_log_too(caplog):
+    # HANDOFF.md fix 1b: `logger.exception(...)` wrote the full traceback, including
+    # the exception text, to the container log -- which a node forwards to the
+    # vantage6 server unless `share_algorithm_logs: false` is set. Only the exception
+    # type, function name and file/line may be logged.
+    sentinel = "value 42 is secret"
+
+    @safe_federated()
+    def func(client):
+        raise ValueError(sentinel)
+
+    with caplog.at_level("ERROR"):
+        func(_mock_client())
+
+    assert len(caplog.records) == 1
+    record = caplog.records[0]
+    assert sentinel not in record.message
+    assert sentinel not in record.getMessage()
+    assert record.exc_info is None
+    assert record.exc_text is None
+    assert "ValueError" in record.getMessage()
+    assert "func" in record.getMessage()

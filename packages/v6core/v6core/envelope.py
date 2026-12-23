@@ -129,9 +129,12 @@ def safe_federated(exempt_provenance: bool = False) -> Callable:
     - checks the provenance guard (`v6core.provenance`), unless `exempt_provenance=True`
       (e.g. a `data_check` function meant to be called directly)
     - catches `AlgorithmError` and turns it into a `status="error"` envelope
-    - catches any other exception, logs it server-side, and returns a scrubbed
-      `INTERNAL_ERROR` envelope that never echoes the exception text (AGENTS.md §7.1:
-      pandas/numpy messages often quote individual values)
+    - catches any other exception and returns a scrubbed `INTERNAL_ERROR` envelope that
+      never echoes the exception text (AGENTS.md §7.1: pandas/numpy messages often quote
+      individual values). The server-side log line is scrubbed the same way: only the
+      exception type, the federated function's name, and the file/line it was raised
+      from -- never `str(exc)` or the traceback, which a node forwards to the vantage6
+      server unless `share_algorithm_logs: false` is set
     - infers `status` from the returned `(result, errors)`: `"ok"` with no errors,
       `"partial"` if there's both a usable result and errors, `"error"` if the result
       is empty and there were errors
@@ -168,8 +171,21 @@ def safe_federated(exempt_provenance: bool = False) -> Callable:
                     organization_id=organization_id,
                     errors=[exc.to_node_error()],
                 )
-            except Exception:
-                logger.exception("Unhandled error in federated function %r", getattr(func, "__name__", func))
+            except Exception as exc:
+                tb = exc.__traceback__
+                while tb is not None and tb.tb_next is not None:
+                    tb = tb.tb_next
+                location = (
+                    f"{tb.tb_frame.f_code.co_filename}:{tb.tb_lineno}"
+                    if tb is not None
+                    else "unknown location"
+                )
+                logger.error(
+                    "Unhandled %s in federated function %r at %s",
+                    type(exc).__name__,
+                    getattr(func, "__name__", func),
+                    location,
+                )
                 return node_envelope(
                     status="error",
                     organization_id=organization_id,

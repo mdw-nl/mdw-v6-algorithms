@@ -99,6 +99,8 @@ def _run_newton_raphson(
         initial_state=np.zeros(n_params, dtype=float),
         kwargs_fn=lambda beta: {
             "time_col": params.time_col,
+            "event_col": params.event_col,
+            "event_representation": params.event_representation,
             "predictor_cols": params.predictor_cols,
             "filters": params.filters,
             "beta": list(beta),
@@ -188,10 +190,10 @@ def central(client: AlgorithmClient, **raw_params) -> dict:
             "time_col": params.time_col,
             "event_col": params.event_col,
             "event_representation": params.event_representation,
+            "predictor_cols": params.predictor_cols,
             "filters": params.filters,
             "min_rows": min_rows,
             "min_events": min_events,
-            "n_params": n_params,
             "min_events_per_parameter": min_events_per_parameter,
         },
         timeout_s=params.timeout_s,
@@ -240,6 +242,7 @@ def central(client: AlgorithmClient, **raw_params) -> dict:
         method="compute_local_summed_z",
         organizations=qualifying_ids,
         kwargs={
+            "time_col": params.time_col,
             "event_col": params.event_col,
             "event_representation": params.event_representation,
             "predictor_cols": params.predictor_cols,
@@ -328,10 +331,10 @@ def get_local_event_times(
     time_col: str,
     event_col: str,
     event_representation: dict | None,
+    predictor_cols: list[str],
     filters: dict | None,
     min_rows: int,
     min_events: int,
-    n_params: int,
     min_events_per_parameter: int,
 ) -> tuple[dict, list[NodeError]]:
     return (
@@ -340,10 +343,10 @@ def get_local_event_times(
             time_col,
             event_col,
             event_representation,
+            predictor_cols,
             filters,
             min_rows,
             min_events,
-            n_params,
             min_events_per_parameter,
         ),
         [],
@@ -356,12 +359,13 @@ def get_local_event_times(
 def compute_local_summed_z(
     client: AlgorithmClient,
     df: pd.DataFrame,
+    time_col: str,
     event_col: str,
     event_representation: dict | None,
     predictor_cols: list[str],
     filters: dict | None,
 ) -> tuple[dict, list[NodeError]]:
-    return core.local_summed_z(df, event_col, event_representation, predictor_cols, filters), []
+    return core.local_summed_z(df, time_col, event_col, event_representation, predictor_cols, filters), []
 
 
 @data(1)
@@ -371,6 +375,8 @@ def compute_local_iteration_round(
     client: AlgorithmClient,
     df: pd.DataFrame,
     time_col: str,
+    event_col: str,
+    event_representation: dict | None,
     predictor_cols: list[str],
     filters: dict | None,
     beta: list[float],
@@ -380,7 +386,16 @@ def compute_local_iteration_round(
 ) -> tuple[dict, list[NodeError]]:
     return (
         core.local_iteration_round(
-            df, time_col, predictor_cols, filters, beta, unique_time_events, mean, std
+            df,
+            time_col,
+            event_col,
+            event_representation,
+            predictor_cols,
+            filters,
+            beta,
+            unique_time_events,
+            mean,
+            std,
         ),
         [],
     )

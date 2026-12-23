@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from lifelines import CoxPHFitter
+from statsmodels.duration.hazard_regression import PHReg
 
 from cox_regression import core
 from v6core.envelope import AlgorithmError
@@ -36,13 +37,23 @@ def _fit_federated(
     n_params = len(predictor_cols)
     times_results = [
         core.local_event_times(
-            shard, time_col, event_col, None, None, MIN_ROWS, MIN_EVENTS, n_params, MIN_EVENTS_PER_PARAMETER
+            shard,
+            time_col,
+            event_col,
+            None,
+            predictor_cols,
+            None,
+            MIN_ROWS,
+            MIN_EVENTS,
+            MIN_EVENTS_PER_PARAMETER,
         )
         for shard in shards
     ]
     unique_time_events, freq = core.pool_event_times([r["times"] for r in times_results])
 
-    summed_z_results = [core.local_summed_z(shard, event_col, None, predictor_cols, None) for shard in shards]
+    summed_z_results = [
+        core.local_summed_z(shard, time_col, event_col, None, predictor_cols, None) for shard in shards
+    ]
     mean, std, z_sum_std = core.pool_standardization(summed_z_results)
 
     beta = np.zeros(n_params, dtype=float)
@@ -55,6 +66,8 @@ def _fit_federated(
             core.local_iteration_round(
                 shard,
                 time_col,
+                event_col,
+                None,
                 predictor_cols,
                 None,
                 beta.tolist(),
@@ -175,40 +188,43 @@ def cph_se(cph: CoxPHFitter, term: str) -> float:
     return float(cph.standard_errors_[term])
 
 
+PREDICTOR_COLS = ["age"]
+
+
 def test_privacy_node_below_min_rows_withholds_times_but_reports_truthful_counts(healthy_df):
     tiny = healthy_df.iloc[:2]
-    stats = core.local_event_times(tiny, TIME_COL, EVENT_COL, None, None, 5, 0, 1, 0)
+    stats = core.local_event_times(tiny, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, 5, 0, 0)
     assert stats["n"] == 2
     assert stats["times"] is None
 
 
 def test_privacy_node_below_min_events_withholds_times_but_reports_truthful_counts(few_events_df):
-    stats = core.local_event_times(few_events_df, TIME_COL, EVENT_COL, None, None, 0, 10, 1, 0)
+    stats = core.local_event_times(few_events_df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, 0, 10, 0)
     assert stats["n_events"] == 2
     assert stats["times"] is None
 
 
 def test_privacy_node_below_events_per_parameter_withholds_times(healthy_df):
     # 1 param * min_events_per_parameter=1000 is unreachable.
-    stats = core.local_event_times(healthy_df, TIME_COL, EVENT_COL, None, None, 0, 0, 1, 1000)
+    stats = core.local_event_times(healthy_df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, 0, 0, 1000)
     assert stats["times"] is None
 
 
 def test_privacy_node_above_floors_releases_real_times(healthy_df):
-    stats = core.local_event_times(healthy_df, TIME_COL, EVENT_COL, None, None, 5, 5, 1, 5)
+    stats = core.local_event_times(healthy_df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, 5, 5, 5)
     assert stats["times"] is not None
     assert sum(stats["times"]["freq"]) == stats["n_events"]
 
 
 def test_fault_isolation_missing_time_column_fails_the_whole_node(healthy_df):
     with pytest.raises(AlgorithmError) as exc_info:
-        core.local_event_times(healthy_df, "does_not_exist", EVENT_COL, None, None, 0, 0, 1, 0)
+        core.local_event_times(healthy_df, "does_not_exist", EVENT_COL, None, PREDICTOR_COLS, None, 0, 0, 0)
     assert exc_info.value.code == "MISSING_COLUMN"
 
 
 def test_fault_isolation_non_numeric_time_column_fails_the_whole_node(broken_df):
     with pytest.raises(AlgorithmError) as exc_info:
-        core.local_event_times(broken_df, "sex", EVENT_COL, None, None, 0, 0, 1, 0)
+        core.local_event_times(broken_df, "sex", EVENT_COL, None, ["num_visits"], None, 0, 0, 0)
     assert exc_info.value.code == "NON_NUMERIC"
 
 
@@ -216,21 +232,23 @@ def test_fault_isolation_non_numeric_time_column_error_does_not_echo_the_offendi
     # HANDOFF.md fix 1a: the researcher could read pandas' own coercion error, which
     # names the cell, in the subtask result.
     sentinel = "J. Jansen 12-03-1961"
-    df = pd.DataFrame({TIME_COL: [1.0, 2.0, sentinel], EVENT_COL: [1, 0, 1]})
+    df = pd.DataFrame({TIME_COL: [1.0, 2.0, sentinel], EVENT_COL: [1, 0, 1], "age": [30.0, 40.0, 50.0]})
     with pytest.raises(AlgorithmError) as exc_info:
-        core.local_event_times(df, TIME_COL, EVENT_COL, None, None, 0, 0, 1, 0)
+        core.local_event_times(df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, 0, 0, 0)
     assert sentinel not in exc_info.value.message
 
 
 def test_fault_isolation_missing_predictor_column_fails_the_whole_node_in_phase_2(healthy_df):
     with pytest.raises(AlgorithmError) as exc_info:
-        core.local_summed_z(healthy_df, EVENT_COL, None, ["does_not_exist"], None)
+        core.local_summed_z(healthy_df, TIME_COL, EVENT_COL, None, ["does_not_exist"], None)
     assert exc_info.value.code == "MISSING_COLUMN"
 
 
 def test_fault_isolation_non_numeric_predictor_fails_the_whole_node_in_phase_3(healthy_df):
     with pytest.raises(AlgorithmError) as exc_info:
-        core.local_iteration_round(healthy_df, TIME_COL, ["sex"], None, [0.0], [10.0], [0.0], [1.0])
+        core.local_iteration_round(
+            healthy_df, TIME_COL, EVENT_COL, None, ["sex"], None, [0.0], [10.0], [0.0], [1.0]
+        )
     assert exc_info.value.code == "NON_NUMERIC"
 
 
@@ -242,16 +260,70 @@ def test_fault_isolation_non_numeric_predictor_error_does_not_echo_the_offending
     df["age"] = df["age"].astype(object)
     df.loc[df.index[0], "age"] = sentinel
     with pytest.raises(AlgorithmError) as exc_info:
-        core.local_iteration_round(df, TIME_COL, ["age"], None, [0.0], [10.0], [0.0], [1.0])
+        core.local_iteration_round(
+            df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, [0.0], [10.0], [0.0], [1.0]
+        )
     assert sentinel not in exc_info.value.message
 
 
 def test_fault_isolation_empty_after_filter_raises_whole_node_error(healthy_df):
     with pytest.raises(AlgorithmError) as exc_info:
         core.local_event_times(
-            healthy_df, TIME_COL, EVENT_COL, None, {TIME_COL: {"gte": 1_000_000}}, 0, 0, 1, 0
+            healthy_df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, {TIME_COL: {"gte": 1_000_000}}, 0, 0, 0
         )
     assert exc_info.value.code == "EMPTY_AFTER_FILTER"
+
+
+# HANDOFF.md fix 2: phase 1 counted events without looking at predictors, phase 2
+# ignored the time column, phase 3 ignored the event column -- so a row missing one
+# of those could count in one phase and not another. All three must now agree on
+# the same complete-case row set (AGENTS.md §3.3).
+
+
+def test_row_cleaning_same_usable_row_set_in_every_phase():
+    # Only the last row has every column present; each of the other three is
+    # missing a different one of age/event/time.
+    df = pd.DataFrame(
+        {
+            TIME_COL: [10.0, 20.0, np.nan, 40.0],
+            EVENT_COL: [1.0, np.nan, 1.0, 1.0],
+            "age": [np.nan, 30.0, 50.0, 60.0],
+        }
+    )
+    times = core.local_event_times(df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, 0, 0, 0)
+    summed_z = core.local_summed_z(df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None)
+    round_result = core.local_iteration_round(
+        df, TIME_COL, EVENT_COL, None, PREDICTOR_COLS, None, [0.0], [40.0], [0.0], [1.0]
+    )
+
+    assert times["n"] == 1
+    assert times["n_events"] == 1
+    assert summed_z["n"] == 1
+    assert round_result["at_risk_counts"] == [1]
+
+
+def test_federated_equals_pooled_with_missing_values_matches_complete_case_statsmodels(missing_values_df):
+    # Cox uses Breslow ties (statsmodels' PHReg(ties="breslow")), while lifelines
+    # defaults to Efron -- so this uses PHReg, not CoxPHFitter, as the reference.
+    predictor_cols = ["age", "num_visits"]
+    shards = _shard(missing_values_df, 3)
+    federated = _fit_federated(shards, predictor_cols)
+
+    complete = missing_values_df.dropna(subset=[TIME_COL, EVENT_COL, *predictor_cols])
+    reference = PHReg(
+        complete[TIME_COL].to_numpy(dtype=float),
+        complete[predictor_cols].to_numpy(dtype=float),
+        status=complete[EVENT_COL].to_numpy(dtype=float),
+        ties="breslow",
+    ).fit()
+
+    by_term = {c["term"]: c for c in federated["coefficients"]}
+    for i, term in enumerate(predictor_cols):
+        assert by_term[term]["estimate"] == pytest.approx(reference.params[i], abs=1e-4)
+        assert by_term[term]["std_error"] == pytest.approx(reference.bse[i], abs=1e-4)
+
+    assert federated["fit"]["n_observations"] == len(complete)
+    assert federated["fit"]["n_events"] == int(complete[EVENT_COL].sum())
 
 
 def test_numerical_edge_cases_collinear_predictors_give_a_condition_number_warning(collinear_df):

@@ -212,6 +212,8 @@ generating matching datasets. See the datavalgen repo for how to use it.
   - `few_events`: below `min_events`, for survival and binary outcomes
   - `collinear`: two perfectly collinear covariates, for the rank checks
   - `separation`: a covariate that perfectly predicts a binary outcome
+  - `missing_values`: holes in a predictor, a time column and an event column, at
+    non-overlapping rows, for the "same row set in every phase" checks (§3.3)
 - Schemas need columns for every model family: continuous, binary, count + exposure,
   time-to-event + event indicator, and categorical.
 - Unit tests, the federated-equals-pooled tests and the dev network all use these same
@@ -915,6 +917,16 @@ Legacy algorithms: `average`, `fed_statistics`, `linear_regression`,
     (envelope, fan-out, participation, standard names, result shape). The federated
     results must match the legacy `coxph` output on the same data. Add that as a
     regression test.
+  - **Deliberate exception to "port unchanged":** `coxph` cleaned each phase's rows
+    against only the columns that phase's own computation touched (phase 1 only
+    `[time_col, event_col]`, phase 2 only `[event_col, *predictor_cols]`, phase 3
+    only `[time_col, *predictor_cols]`), so a row missing a covariate could count
+    toward phase 1's row/event totals while silently dropping out of phase 2/3's
+    sums -- understating standard errors and biasing coefficients with missing
+    covariates, and breaking §3.3's "the same row set is used in every phase of a
+    run". Fixed in `cox_regression` with one shared row-cleaning helper
+    (HANDOFF.md fix 2); earlier results from the legacy `coxph` on data with
+    missing covariates may have the same problem.
   - The provenance guard uses the private `client._access_token`. Isolate it in
     `v6core.provenance`.
 - `linear_regression`: X'X/X'y have no node-level rows-per-parameter floor.

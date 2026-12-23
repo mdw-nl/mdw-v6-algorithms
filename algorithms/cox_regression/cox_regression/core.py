@@ -9,18 +9,20 @@ family (gaussian/Poisson/binomial sharing one IRLS driver), no other algorithm h
 shares Cox's Newton-Raphson structure, so there's nothing to generalize yet
 (AGENTS.md §3.2's "if two algorithms need it" bar isn't met).
 
-Three node-side row-cleaning tiers, each matching the legacy function it replaces --
-*not* unified into one, because each legacy phase genuinely needs a different
-column set: phase 1 (`local_event_times`) only needs `[time_col, event_col]` (a row
-missing a covariate still counts toward the event-time table); phase 2
-(`local_summed_z`) only needs `[event_col, *predictor_cols]` (no `time_col`); phase 3
-(`local_iteration_round`) only needs `[time_col, *predictor_cols]` (no `event_col` --
-risk-set membership and X are all that's needed per time point, event status is
-captured via `freq` from phase 1 and used centrally in `compute_derivatives`).
-Per-covariate independent NaN handling (the legacy `compute_summed_z`'s
-skipna-per-column sums) is simplified to this repo's uniform any-NaN-drop row
-cleaning, the same convention every GLM image here already uses -- lets phase 2
-reuse `v6core.standardize.local_sums`/`combine_sums` directly.
+One shared row-cleaning tier (`_clean_cox_data`), used by all three phases, that
+requires `time_col`, `event_col` *and* every one of `predictor_cols` and drops any
+row missing one of them (AGENTS.md §3.3: "the same row set is used in every phase
+of a run") -- the pattern `logistic_regression._clean_data` already uses for its own
+two phases. Earlier, each phase cleaned only the columns its own computation
+touched (phase 1 only `[time_col, event_col]`, phase 2 only
+`[event_col, *predictor_cols]`, phase 3 only `[time_col, *predictor_cols]`), which
+the legacy `coxph` also did -- so a row missing a predictor could still count toward
+phase 1's event/row totals while silently vanishing from phase 2/3's sums, making
+the reported standard errors too small and the coefficients subtly wrong whenever a
+covariate had missing values (HANDOFF.md fix 2). Phase 3 doesn't need `event_col`'s
+*value* for its own computation (risk-set membership and X are all it uses per time
+point; event status is captured via `freq` from phase 1 and used centrally in
+`compute_derivatives`), only for this shared row-cleaning pass.
 """
 
 import math
@@ -62,15 +64,35 @@ def _numeric_columns_or_raise(df: pd.DataFrame, columns: list[str]) -> pd.DataFr
         raise AlgorithmError("NON_NUMERIC", "node", f"Column(s) {columns} must all be numeric") from exc
 
 
+def _clean_cox_data(
+    df: pd.DataFrame,
+    time_col: str,
+    event_col: str,
+    event_representation: dict | None,
+    predictor_cols: list[str],
+    filters: dict | None,
+) -> pd.DataFrame:
+    """Require `time_col`, `event_col` and every one of `predictor_cols`, coerce
+    each to numeric, and drop any row missing one of them -- shared by all three
+    phases (AGENTS.md §3.3: "the same row set is used in every phase of a run"),
+    the pattern `logistic_regression._clean_data` already uses for its own two
+    phases (HANDOFF.md fix 2)."""
+    working = _apply_filters_required(df, filters, [time_col, event_col, *predictor_cols])
+    time = _numeric_or_raise(working[time_col], time_col)
+    event = derive_binary_outcome(working[event_col], event_representation, event_col)
+    predictors = _numeric_columns_or_raise(working, predictor_cols)
+    return pd.concat([time.rename(time_col), event.rename(event_col), predictors], axis=1).dropna()
+
+
 def local_event_times(
     df: pd.DataFrame,
     time_col: str,
     event_col: str,
     event_representation: dict | None,
+    predictor_cols: list[str],
     filters: dict | None,
     min_rows: int,
     min_events: int,
-    n_params: int,
     min_events_per_parameter: int,
 ) -> dict:
     """Phase 1: this node's usable row/event count, plus its unique event times and
@@ -82,13 +104,11 @@ def local_event_times(
     non-null outcome rows, not actual events; moved here from a pooled-total-only
     check to a per-node floor, same as every other per-node guard in this repo).
     """
-    working = _apply_filters_required(df, filters, [time_col, event_col])
-    time = _numeric_or_raise(working[time_col], time_col)
-    event = derive_binary_outcome(working[event_col], event_representation, event_col)
-    usable = pd.concat([time.rename(time_col), event.rename(event_col)], axis=1).dropna()
+    usable = _clean_cox_data(df, time_col, event_col, event_representation, predictor_cols, filters)
 
     n = len(usable)
     n_events = int((usable[event_col] == 1.0).sum())
+    n_params = len(predictor_cols)
     events_floor = participation.min_events_per_parameter_floor(n_params, min_events_per_parameter)
     if n < min_rows or n_events < min_events or n_events < events_floor:
         return {"n": n, "n_events": n_events, "times": None}
@@ -103,6 +123,7 @@ def local_event_times(
 
 def local_summed_z(
     df: pd.DataFrame,
+    time_col: str,
     event_col: str,
     event_representation: dict | None,
     predictor_cols: list[str],
@@ -111,10 +132,7 @@ def local_summed_z(
     """Phase 2: this node's event-case covariate sums, for the pooled standardization
     `central()` derives (AGENTS.md §14's "worth keeping" standardization). Only ever
     called for organizations that already qualified in phase 1."""
-    working = _apply_filters_required(df, filters, [event_col, *predictor_cols])
-    event = derive_binary_outcome(working[event_col], event_representation, event_col)
-    predictors = _numeric_columns_or_raise(working, predictor_cols)
-    clean = pd.concat([predictors, event.rename(event_col)], axis=1).dropna()
+    clean = _clean_cox_data(df, time_col, event_col, event_representation, predictor_cols, filters)
     event_rows = clean.loc[clean[event_col] == 1.0, predictor_cols].to_numpy(dtype=float)
     return standardize.local_sums(event_rows)
 
@@ -122,6 +140,8 @@ def local_summed_z(
 def local_iteration_round(
     df: pd.DataFrame,
     time_col: str,
+    event_col: str,
+    event_representation: dict | None,
     predictor_cols: list[str],
     filters: dict | None,
     beta: list[float],
@@ -133,13 +153,12 @@ def local_iteration_round(
     exp-weighted risk-set size (`agg1`), covariate sum (`agg2`), and second-moment
     matrix (`agg3`), on standardized covariates -- ports the legacy
     `perform_iteration` exactly. Only ever called for organizations that already
-    qualified in phase 1."""
+    qualified in phase 1. `event_col`/`event_representation` are only needed to
+    agree with phase 1/2 on the usable row set -- this phase's own computation
+    never reads the event value itself (see the module docstring)."""
     n_times = len(unique_time_events)
     n_params = len(predictor_cols)
-    working = _apply_filters_required(df, filters, [time_col, *predictor_cols])
-    time = _numeric_or_raise(working[time_col], time_col)
-    predictors = _numeric_columns_or_raise(working, predictor_cols)
-    clean = pd.concat([time.rename(time_col), predictors], axis=1).dropna()
+    clean = _clean_cox_data(df, time_col, event_col, event_representation, predictor_cols, filters)
 
     if clean.empty:
         zero_vec = [0.0] * n_params

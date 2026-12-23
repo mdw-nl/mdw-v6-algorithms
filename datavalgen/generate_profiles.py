@@ -81,6 +81,24 @@ def separation() -> pd.DataFrame:
     return df
 
 
+def missing_values() -> pd.DataFrame:
+    # Non-overlapping holes in a predictor, the time column and the event column
+    # (HANDOFF.md fix 2): cox_regression's three phases used to clean only the
+    # columns their own computation touched, so a row missing one of these could
+    # still count toward one phase's totals while silently vanishing from
+    # another's sums. Every other column stays complete, so a complete-case
+    # pooled fit (dropping only rows with a hole in one of these three) is a
+    # valid reference.
+    HealthyFactory.seed_random(20260109)
+    df = HealthyFactory.batch_dataframe(300)
+    df["age"] = df["age"].astype(float)
+    df["event"] = df["event"].astype(float)
+    df.loc[df.index[0:30], "age"] = np.nan
+    df.loc[df.index[30:60], "time_to_event"] = np.nan
+    df.loc[df.index[60:90], "event"] = np.nan
+    return df
+
+
 PROFILES = {
     "healthy": healthy,
     "skewed": skewed,
@@ -90,6 +108,7 @@ PROFILES = {
     "few_events": few_events,
     "collinear": collinear,
     "separation": separation,
+    "missing_values": missing_values,
 }
 
 

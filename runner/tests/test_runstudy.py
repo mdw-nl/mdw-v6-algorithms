@@ -235,14 +235,15 @@ def test_run_accepts_a_study_dict_with_no_yaml_file_at_all(study_dict, tmp_path)
 
 
 def test_run_uses_a_given_server_profile_instead_of_resolving_the_study_profile(study_dict, tmp_path):
-    # scripts/config.py (AGENTS.md §9.4) builds a ServerProfile from its own local
-    # constants -- study.profile must never be looked up against v6run init's
-    # profile file in that case, so give it a name no profile/env var defines at
-    # all; this must still work purely from the explicit server_profile.
+    # scripts/_config_loader.py (AGENTS.md §9.4) builds a ServerProfile from
+    # scripts/config.yaml -- study.profile must never be looked up against
+    # v6run init's profile file in that case, so give it a name no profile/env
+    # var defines at all; this must still work purely from the explicit
+    # server_profile.
     study_dict["profile"] = "no-such-profile-exists-anywhere"
     out_dir = tmp_path / "out"
     custom_profile = ServerProfile(
-        name="scripts/config.py",
+        name="scripts/config.yaml",
         server_url="https://example.org",
         port=8443,
         api_path="/api",
@@ -262,7 +263,7 @@ def test_run_uses_a_given_server_profile_instead_of_resolving_the_study_profile(
     assert client.task.created_with["databases"] == [{"label": "custom_label"}]
 
     written_run_info = json.loads((out_dir / "run_info.json").read_text())
-    assert written_run_info["profile"] == "scripts/config.py"
+    assert written_run_info["profile"] == "scripts/config.yaml"
 
 
 def test_run_uses_an_explicit_image_override_with_a_warning(study_dict, tmp_path, capsys):
@@ -379,6 +380,21 @@ def test_setup_encryption_uses_real_key_when_it_matches_the_server(tmp_path):
     assert client.encryption_key_path == str(key_path)
 
 
+def test_setup_encryption_expands_a_tilde_in_private_key_path(tmp_path, monkeypatch):
+    # scripts/config.yaml and v6run profiles both just store whatever string the
+    # user typed -- "~/..." must resolve against the real home directory here,
+    # not be passed through literally (which would always fail "does not exist").
+    monkeypatch.setenv("HOME", str(tmp_path))
+    key_path = tmp_path / "privkey.pem"
+    public_key = _write_private_key(key_path)
+    client = _FakeVantage6Client()
+    client.organization_public_key = public_key
+
+    _setup_encryption(client, private_key_path="~/privkey.pem")
+
+    assert client.encryption_key_path == str(key_path)
+
+
 def test_setup_encryption_aborts_when_server_has_no_registered_key(tmp_path):
     """HANDOFF.md "current phase" 'do' 10 -- this is the case most likely to silently
     overwrite an organization's key: a freshly generated or wrong key, pointed at an
@@ -483,3 +499,22 @@ def test_run_raises_runner_error_when_study_and_profile_both_omit_collaboration(
     with patch("v6run.runstudy.Client", _FakeVantage6Client):
         with pytest.raises(RunnerError, match="collaboration"):
             run(str(path))
+
+
+def test_run_raises_clear_error_when_the_server_rejects_task_creation(study_file, tmp_path):
+    # E.g. the collaboration requires encryption but private_key_path was never
+    # set -- the server rejects the task outright and `client.task.create()`
+    # returns its error response (no "id" key), not a created task. Must surface
+    # as a clear RunnerError, not an uncaught KeyError.
+    class _RejectingTaskClient:
+        def create(self, **_kwargs):
+            return {"msg": "Your collaboration requires encryption, but input is not encrypted!"}
+
+    class _EncryptionRejectedClient(_FakeVantage6Client):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.task = _RejectingTaskClient()
+
+    with patch("v6run.runstudy.Client", _EncryptionRejectedClient):
+        with pytest.raises(RunnerError, match="requires encryption"):
+            run(str(study_file), out_dir=str(tmp_path / "out"))

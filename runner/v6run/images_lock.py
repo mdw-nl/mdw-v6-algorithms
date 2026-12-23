@@ -14,9 +14,11 @@ that as a normal case, not an error.
 import importlib.metadata
 import importlib.resources
 import json
+import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 
 #: This repo's own GHCR path (AGENTS.md §9.4: "This library is our own").
 GHCR_REPOSITORY = "ghcr.io/mdw-nl/mdw-v6-algorithms"
@@ -81,17 +83,44 @@ def installed_runner_commit() -> str | None:
     install .../mdw-v6-algorithms@main#subdirectory=runner`) -- exactly what caused
     `run_info.json` to report the wrong runner identity.
 
-    `None` for anything with no VCS info at all: an editable/workspace dev install,
-    or a wheel install with no `direct_url.json`.
+    Falls back to `git rev-parse HEAD` of the checkout this file lives in when
+    there's no `direct_url.json` VCS info -- an editable/workspace install (`uv
+    sync`, what a clone of this repo always uses, including `scripts/*.py`,
+    AGENTS.md §9.4) isn't VCS-resolved, so without this fallback `run_info.json`
+    reported `runner_commit: null` for every run made straight from a clone.
+
+    `None` only if neither works at all: a wheel install with no `direct_url.json`
+    that also isn't inside a git checkout, or git itself isn't available.
     """
     try:
         text = importlib.metadata.distribution("v6run").read_text("direct_url.json")
     except importlib.metadata.PackageNotFoundError:
+        text = None
+    if text is not None:
+        commit = json.loads(text).get("vcs_info", {}).get("commit_id")
+        if commit:
+            return commit
+    return _git_head_commit()
+
+
+def _git_head_commit() -> str | None:
+    """`git rev-parse HEAD` run from this file's own directory -- for an editable
+    install this resolves inside the real checkout; for anything else (a wheel
+    install, or no git available) it just fails cleanly, never raises.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parent,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
         return None
-    if text is None:
+    if result.returncode != 0:
         return None
-    data = json.loads(text)
-    return data.get("vcs_info", {}).get("commit_id")
+    return result.stdout.strip()
 
 
 def check_for_newer_release(lock: ImagesLock | None, *, timeout_s: float = 2.0) -> str | None:

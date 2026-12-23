@@ -8,6 +8,7 @@ import pytest
 from v6run.images_lock import (
     ImagesLock,
     ImagesLockError,
+    _git_head_commit,
     check_for_newer_release,
     installed_runner_commit,
     load_images_lock,
@@ -73,31 +74,77 @@ def test_installed_runner_commit_reads_the_vcs_commit_from_direct_url_json(monke
     assert installed_runner_commit() == "f" * 40
 
 
-def test_installed_runner_commit_is_none_without_vcs_info(monkeypatch):
+def test_installed_runner_commit_is_none_without_vcs_info_or_git(monkeypatch):
     # An editable/workspace install's direct_url.json has `dir_info`, not `vcs_info`.
+    # Also no git fallback here (monkeypatched away) -- a wheel install with
+    # neither, HANDOFF.md's one truly unknowable case.
     direct_url = json.dumps({"url": "file:///workspace/runner", "dir_info": {"editable": True}})
     fake_distribution = MagicMock()
     fake_distribution.read_text.return_value = direct_url
     monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", lambda _name: fake_distribution)
+    monkeypatch.setattr("v6run.images_lock._git_head_commit", lambda: None)
 
     assert installed_runner_commit() is None
 
 
-def test_installed_runner_commit_is_none_when_direct_url_json_is_absent(monkeypatch):
+def test_installed_runner_commit_is_none_when_direct_url_json_is_absent_and_no_git(monkeypatch):
     fake_distribution = MagicMock()
     fake_distribution.read_text.return_value = None
     monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", lambda _name: fake_distribution)
+    monkeypatch.setattr("v6run.images_lock._git_head_commit", lambda: None)
 
     assert installed_runner_commit() is None
 
 
-def test_installed_runner_commit_is_none_when_package_metadata_is_missing(monkeypatch):
+def test_installed_runner_commit_is_none_when_package_metadata_is_missing_and_no_git(monkeypatch):
     def _raise(_name):
         raise importlib.metadata.PackageNotFoundError
 
     monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", _raise)
+    monkeypatch.setattr("v6run.images_lock._git_head_commit", lambda: None)
 
     assert installed_runner_commit() is None
+
+
+def test_installed_runner_commit_falls_back_to_git_for_an_editable_install(monkeypatch):
+    # The actual bug this fixes: `scripts/*.py` always runs from an editable/
+    # workspace install (a clone, AGENTS.md §9.4) -- without the git fallback,
+    # run_info.json reported `runner_commit: null` for every run made that way.
+    direct_url = json.dumps({"url": "file:///workspace/runner", "dir_info": {"editable": True}})
+    fake_distribution = MagicMock()
+    fake_distribution.read_text.return_value = direct_url
+    monkeypatch.setattr("v6run.images_lock.importlib.metadata.distribution", lambda _name: fake_distribution)
+    monkeypatch.setattr("v6run.images_lock._git_head_commit", lambda: "f" * 40)
+
+    assert installed_runner_commit() == "f" * 40
+
+
+def test_git_head_commit_resolves_against_this_real_checkout():
+    # Not mocked: confirms `git rev-parse HEAD` actually runs and returns a real
+    # commit hash from the checkout this test itself lives in.
+    commit = _git_head_commit()
+    assert commit is not None
+    assert re.fullmatch(r"[0-9a-f]{40}", commit)
+
+
+def test_git_head_commit_is_none_without_git_available(monkeypatch):
+    def _raise(*_args, **_kwargs):
+        raise FileNotFoundError("git not found")
+
+    monkeypatch.setattr("v6run.images_lock.subprocess.run", _raise)
+
+    assert _git_head_commit() is None
+
+
+def test_git_head_commit_is_none_outside_a_git_checkout(monkeypatch):
+    class _NotAGitRepo:
+        returncode = 128
+        stdout = ""
+        stderr = "fatal: not a git repository (or any of the parent directories): .git"
+
+    monkeypatch.setattr("v6run.images_lock.subprocess.run", lambda *_a, **_kw: _NotAGitRepo())
+
+    assert _git_head_commit() is None
 
 
 @pytest.fixture

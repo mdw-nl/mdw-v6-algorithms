@@ -221,7 +221,7 @@ def _setup_encryption(client: _EncryptionClient, private_key_path: str | None) -
     if private_key_path is None:
         client.setup_encryption(None)
         return
-    path = Path(private_key_path)
+    path = Path(private_key_path).expanduser()
     if not path.exists():
         raise RunnerError(
             f"Profile's private_key_path ({path}) does not exist. This must be the "
@@ -250,10 +250,10 @@ def run(
     the same shape (what `scripts/*.py` passes directly, AGENTS.md §9.4/§9.5).
 
     `server_profile`, if given, is used directly instead of resolving `study.profile`
-    against `v6run init`'s profile file -- `scripts/config.py` builds one straight from
-    its own local constants, deliberately independent of the profile/keychain system
-    (AGENTS.md §9.4). `study.profile` is then never read; any non-empty placeholder
-    satisfies the schema.
+    against `v6run init`'s profile file -- `scripts/_config_loader.py` builds one
+    straight from `scripts/config.yaml`, deliberately independent of the
+    profile/keychain system (AGENTS.md §9.4). `study.profile` is then never read;
+    any non-empty placeholder satisfies the schema.
 
     Raises `RunnerError` for anything that should stop the run cleanly (invalid study,
     unknown organization, a task that never finishes). Never silently hangs: the wait
@@ -327,6 +327,12 @@ def run(
         input_=build_task_input("central", kwargs),
         databases=[{"label": profile.database_label}],
     )
+    if "id" not in task:
+        # E.g. the collaboration requires encryption but private_key_path was never
+        # set (profile.private_key_path is None, so _setup_encryption above used the
+        # unencrypted dummy encryptor) -- the server rejects the task outright instead
+        # of ever creating one, and `task` is its error response, not a created task.
+        raise RunnerError(f"Task creation failed: {task.get('msg', task)}")
     task_id = task["id"]
     print(f"Task created (id={task_id}, image={image}); waiting up to {wait_timeout_s:.0f}s...")
 

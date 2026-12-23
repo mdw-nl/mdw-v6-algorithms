@@ -9,3 +9,5 @@ dev-network/generated/
 *.egg-info/
 .env
 /scripts/config.yaml
+/scripts/my_*.py
+/scripts/results/

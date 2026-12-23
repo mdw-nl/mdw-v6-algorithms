@@ -1,7 +1,7 @@
 """Report whether config.yaml is ready to use, without ever printing the real
 values -- safe to run yourself, and safe to share the output of.
 
-Usage: python3 check_config.py
+Usage: uv run python scripts/check_config.py
 """
 
 import os
@@ -21,7 +21,7 @@ NON_SECRET_FIELDS = [
 ]
 
 
-def main() -> None:
+def main() -> int:
     for name in ("MDW_V6_USERNAME", "MDW_V6_PASSWORD"):
         if not os.environ.get(name):
             sys.exit(
@@ -50,8 +50,10 @@ def main() -> None:
             status = "NOT SET (missing from config.yaml)"
             unfilled.append(name)
         elif name == "private_key_path":
-            status = "set, file exists" if Path(value).exists() else "set, but file does NOT exist"
-            if not Path(value).exists():
+            # expanduser(): config.yaml may use "~/..." -- see _config_loader.py.
+            exists = Path(value).expanduser().exists()
+            status = "set, file exists" if exists else "set, but file does NOT exist"
+            if not exists:
                 unfilled.append(name)
         else:
             status = "set"  # never print the actual value
@@ -60,9 +62,10 @@ def main() -> None:
     print()
     if unfilled:
         print(f"Still need filling in: {', '.join(unfilled)}")
-    else:
-        print("All fields are filled in.")
+        return 1
+    print("All fields are filled in.")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

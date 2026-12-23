@@ -140,3 +140,37 @@ def test_script_runs_up_to_the_login_step(script_path, images_lock_matching_scri
     assert "Traceback (most recent call last)" not in output, output
     assert "Authentication failed" in output, output
     assert result.returncode == 1
+
+
+def _run_check_config() -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS_DIR / "check_config.py")],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+
+def test_check_config_exits_1_when_fields_are_unfilled(monkeypatch):
+    original = CONFIG_PATH.read_text() if CONFIG_PATH.exists() else None
+    monkeypatch.setenv("MDW_V6_USERNAME", "dev_admin")
+    monkeypatch.setenv("MDW_V6_PASSWORD", "ior8ahP7ahqu3ees")
+    CONFIG_PATH.write_text(CONFIG_EXAMPLE_PATH.read_text())  # still has REPLACE_ME placeholders
+    try:
+        result = _run_check_config()
+    finally:
+        if original is None:
+            CONFIG_PATH.unlink()
+        else:
+            CONFIG_PATH.write_text(original)
+
+    assert result.returncode == 1
+    assert "Still need filling in" in result.stdout
+
+
+def test_check_config_exits_0_when_everything_is_filled(temp_config_file):
+    result = _run_check_config()
+
+    assert result.returncode == 0
+    assert "All fields are filled in." in result.stdout

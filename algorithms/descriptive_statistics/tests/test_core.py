@@ -173,6 +173,80 @@ def test_fault_isolation_empty_after_filter_raises_whole_node_error(healthy_df):
     assert exc_info.value.code == "EMPTY_AFTER_FILTER"
 
 
+# HANDOFF.md fix 3: a count that silently dropped a suppressed/hidden site's
+# contribution looked exact or unsuppressed, with status "ok" and no warning.
+
+
+def test_privacy_ranged_counts_widen_when_a_label_could_be_hiding_in_other_nodes_other_bucket():
+    # Three sites with 20, 4 and 4 patients in the same category used to give
+    # {"lower": 20, "upper": 20} -- looking exact -- when the true count is 28:
+    # the two below-min_cell_count sites' 4 each never appeared under "B" at all,
+    # only merged into their own "<other>".
+    statistics = {"flag": _spec(["counts"])}
+    shards = [
+        pd.DataFrame({"flag": ["B"] * 20}),
+        pd.DataFrame({"flag": ["B"] * 4}),
+        pd.DataFrame({"flag": ["B"] * 4}),
+    ]
+    result = _run_federated(shards, statistics)["columns"]["flag"]["counts"]
+
+    assert result["B"] == {"lower": 20, "upper": 30}
+    true_count = 20 + 4 + 4
+    assert result["B"]["lower"] <= true_count <= result["B"]["upper"]
+
+
+def test_privacy_ranged_counts_true_total_is_always_inside_the_widened_range():
+    rng = np.random.default_rng(20261223)
+    statistics = {"flag": _spec(["counts"])}
+    for _ in range(200):
+        n_sites = int(rng.integers(2, 6))
+        b_counts = rng.integers(0, 15, size=n_sites)
+        # Guarantee at least one site clears min_cell_count, so "B" is always
+        # aggregated as its own label rather than being entirely absorbed into
+        # "<other>" (which the test couldn't then check "B"'s range against).
+        b_counts[0] = rng.integers(MIN_CELL_COUNT, 15)
+        true_total = int(b_counts.sum())
+        # "filler" always clears min_cell_count on its own, so it never ends up
+        # in any site's "<other>" -- keeps "<other>" attributable to "B" alone.
+        shards = [
+            pd.DataFrame({"flag": ["B"] * int(c) + ["filler"] * (MIN_CELL_COUNT + 10)}) for c in b_counts
+        ]
+        result = _run_federated(shards, statistics)["columns"]["flag"]["counts"]
+        bounds = result["B"]
+        assert bounds["lower"] <= true_total <= bounds["upper"]
+
+
+def test_fault_isolation_suppressed_site_for_mean_std_minmax_is_warned_not_silent():
+    # mean/std/minmax report a per-node dict with every field null when suppressed
+    # (not the {"value": null, "suppressed": true} shape nrows/nans/outliers use),
+    # so a suppressed site used to pass the "statistic present" check and slip
+    # through the "missing or suppressed" warning entirely.
+    statistics = {"age": _spec(["mean", "std", "minmax"])}
+    tiny = pd.DataFrame({"age": [40.0, 41.0]})  # below MIN_CELL_COUNT=5
+    healthy = pd.DataFrame({"age": list(range(20, 40))})
+    result = _run_federated([healthy, tiny], statistics)
+
+    for statistic in ("mean", "std", "minmax"):
+        assert any(f"'{statistic}'" in w and "1 node" in w for w in result["warnings"])
+    # The aggregated value itself is unaffected -- only the healthy site
+    # contributes, same as before this fix.
+    assert result["columns"]["age"]["mean"] == pytest.approx(healthy["age"].mean())
+
+
+def test_fault_isolation_suppressed_site_for_nrows_adds_suppressed_organizations_not_a_warning():
+    # Deliberately the opposite of the mean/std/minmax case above: nrows/nans/
+    # outliers get a 'suppressed_organizations' count instead of a warning --
+    # zero missing values is also "suppressed", so warning on it would make
+    # nearly every clean study 'partial'.
+    statistics = {"age": _spec(["nrows"])}
+    tiny = pd.DataFrame({"age": [40.0, 41.0]})  # below MIN_CELL_COUNT=5
+    healthy = pd.DataFrame({"age": list(range(20, 40))})
+    result = _run_federated([healthy, tiny], statistics)
+
+    assert result["columns"]["age"]["nrows"] == {"value": 20, "suppressed_organizations": 1}
+    assert not any("nrows" in w for w in result["warnings"])
+
+
 def test_fault_isolation_aggregate_handles_a_node_missing_a_whole_column(healthy_df):
     statistics = {"age": _spec(["mean"])}
     shards = _shard(healthy_df, 3)

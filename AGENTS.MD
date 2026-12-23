@@ -559,7 +559,17 @@ Each user-facing function has its own params model in `params.py`. That model is
   inside JSON** (the legacy `"model": results.to_json()`).
 - No rounding inside algorithms. The runner formats numbers for display.
 - Counts that may be suppressed always have the same shape: `{"value": 42}` or
-  `{"value": null, "suppressed": true}`.
+  `{"value": null, "suppressed": true}`. When one or more qualifying organizations
+  contributed to this count but were themselves suppressed (below
+  `min_cell_count`), add `"suppressed_organizations": <n>` next to `value` --
+  omitted when every qualifying organization contributed (HANDOFF.md fix 3: a
+  count that silently dropped a suppressed site's contribution looked exact with
+  no warning). Ranged counts (`{"lower": ..., "upper": ...}`, e.g.
+  `descriptive_statistics`' `counts`/`binned_counts`) have the same hidden-site
+  problem in the other direction: a node that doesn't report a label at all may
+  still be hiding it below its own `min_cell_count`, merged into that node's
+  `"<other>"` -- widen the label's `upper` (never `lower`) by that node's
+  `"<other>"` upper bound instead of silently treating "not reported" as zero.
 
 ### 9.3 Shared result shapes
 Every regression model (linear, logistic, Poisson, Cox, ...) returns the same structure,

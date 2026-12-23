@@ -8,12 +8,15 @@ here prints the same thing `v6run validate`/`v6run run` would for the same study
 
 import sys
 
-from v6run import RunnerError, run, validate
-from v6run.profiles import UnknownProfileError
+from v6run import RunnerError, ServerProfile, UnknownProfileError, run, validate
 
 
-def run_and_report(study: dict) -> int:
+def run_and_report(study: dict, *, server_profile: ServerProfile) -> int:
     """Validate `study`, run it if valid, and report the outcome like the CLI does.
+
+    `server_profile` comes from `config.py` (see README.md) -- this folder connects
+    using its own local config, never `v6run init`'s profile file, so it's always
+    required here (unlike `v6run.run()`, where it's optional).
 
     Returns a process exit code: 0 on success, 1 for an invalid study, an unknown
     profile, a runner error (unknown organization, a task that never finishes,
@@ -27,7 +30,7 @@ def run_and_report(study: dict) -> int:
         return 1
 
     try:
-        run_result = run(study, out_dir=study["output"])
+        run_result = run(study, out_dir=study["output"], server_profile=server_profile)
     except (RunnerError, UnknownProfileError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

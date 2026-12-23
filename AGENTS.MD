@@ -613,6 +613,12 @@ Researchers use one of these two:
    either a study file path or an already-loaded `dict` of the same shape
    (`study.py::load_study`) — `scripts/*.py` holds its study as plain Python
    constants and passes the dict straight in, with no YAML file at all.
+   `run()` also accepts an optional `server_profile: ServerProfile`, used
+   directly instead of resolving `study.profile` against `v6run init`'s profile
+   file -- `scripts/config.py` builds one from its own local constants
+   (deliberately independent of the profile/keychain system, matching
+   `ideal4omop-poc`'s `real-network/config.py`), so `study.profile` is just a
+   placeholder string in that case.
 
 Both validate against the same params model **before** a task is created.
 

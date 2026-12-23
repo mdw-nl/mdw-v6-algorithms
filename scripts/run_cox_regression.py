@@ -6,9 +6,9 @@ Edit the constants below, then just run this file:
 
 Every parameter's exact meaning and every option this file doesn't show lives in
 algorithms/cox_regression/README.md -- this file only covers the common case.
-This script uses the SAME profile `v6run init` already wrote; see the repo
-README's "Running from Python" and "Security" sections for what that means and
-why nothing secret belongs in this file. In particular, read that README's
+Connection details (server, collaboration, credentials) come from
+scripts/config.py, not `v6run init` -- copy it from config.example.py first; see
+scripts/README.md for the one-time setup. Also read that algorithm README's
 "Privacy" section before using this against a real collaboration: unlike every
 other algorithm here, cox_regression shares each node's exact unique event times
 and their frequencies (mitigated by min_events/risk_set_min_change, but still a
@@ -17,9 +17,9 @@ deliberate, documented exception to "aggregates only").
 
 import sys
 
+import config
 from _shared import run_and_report
 
-PROFILE = "dev"  # name written by `v6run init`; "dev" = the local dev network
 VERSION = "0.1.1"  # a released version of this image -- see runner/v6run/images.lock
 ORGANIZATIONS = None  # None = every organization in the collaboration; or e.g. ["alpha", "beta"]
 
@@ -33,7 +33,7 @@ PREDICTOR_COLS = ["age"]  # numeric covariate columns
 OUTPUT = "results/cox_regression"
 
 STUDY = {
-    "profile": PROFILE,
+    "profile": "scripts-config",  # cosmetic only -- connection comes from config.py
     "algorithm": "cox_regression",
     "version": VERSION,
     "organizations": ORGANIZATIONS,
@@ -51,4 +51,4 @@ STUDY = {
 }
 
 if __name__ == "__main__":
-    sys.exit(run_and_report(STUDY))
+    sys.exit(run_and_report(STUDY, server_profile=config.build_server_profile()))

@@ -25,7 +25,7 @@ from v6run.images_lock import (
     load_images_lock,
     resolve_image_reference,
 )
-from v6run.profiles import resolve_profile
+from v6run.profiles import ServerProfile, resolve_profile
 from v6run.reporting import print_summary, write_summary_md
 from v6run.study import Study
 from v6run.validate import validate
@@ -242,11 +242,18 @@ def run(
     out_dir: str | None = None,
     wait_timeout_s: float = DEFAULT_WAIT_TIMEOUT_S,
     mfa_code: str | None = None,
+    server_profile: ServerProfile | None = None,
 ) -> RunResult:
     """Validate, then run `study_source` against its profile's server; write results.
 
     `study_source` is either a path to a study YAML file, or an already-loaded dict of
     the same shape (what `scripts/*.py` passes directly, AGENTS.md §9.4/§9.5).
+
+    `server_profile`, if given, is used directly instead of resolving `study.profile`
+    against `v6run init`'s profile file -- `scripts/config.py` builds one straight from
+    its own local constants, deliberately independent of the profile/keychain system
+    (AGENTS.md §9.4). `study.profile` is then never read; any non-empty placeholder
+    satisfies the schema.
 
     Raises `RunnerError` for anything that should stop the run cleanly (invalid study,
     unknown organization, a task that never finishes). Never silently hangs: the wait
@@ -258,7 +265,7 @@ def run(
         raise RunnerError("Invalid study file:\n" + "\n".join(f"  - {p}" for p in validation.problems))
     study = validation.study
 
-    profile = resolve_profile(study.profile)
+    profile = server_profile if server_profile is not None else resolve_profile(study.profile)
 
     collaboration_name = study.collaboration or profile.collaboration
     if not collaboration_name:

@@ -649,13 +649,19 @@ script for each algorithm. For these you need a copy of this repository:
 ```bash
 git clone https://github.com/mdw-nl/mdw-v6-algorithms
 cd mdw-v6-algorithms
+cp scripts/config.example.py scripts/config.py
 uv run python scripts/run_logistic_regression.py
 ```
 
-First change the settings at the top of the script: the profile, the organizations and the
-columns. It uses the same profile and password as `v6run` and saves the same files. See
-[`scripts/README.md`](scripts/README.md), and [`runner/README.md`](runner/README.md) for
-using `v6run` in your own code.
+This folder does **not** use `v6run init`. Instead, fill in `scripts/config.py`
+(server, collaboration, your organization, database label, private key path) and set
+your username and password as environment variables — see
+[`scripts/README.md`](scripts/README.md) for the exact steps. `scripts/config.py` is
+never saved to Git.
+
+Then change the settings at the top of whichever script you run: the organizations and
+the columns. It validates and saves its results the same way `v6run` does. See
+[`runner/README.md`](runner/README.md) for using `v6run` in your own code.
 
 ## Troubleshooting
 

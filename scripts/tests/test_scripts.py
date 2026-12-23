@@ -23,6 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 ALGORITHMS_DIR = REPO_ROOT / "algorithms"
 IMAGES_LOCK_PATH = REPO_ROOT / "runner" / "v6run" / "images.lock"
+CONFIG_PATH = SCRIPTS_DIR / "config.py"
+CONFIG_EXAMPLE_PATH = SCRIPTS_DIR / "config.example.py"
 
 SCRIPT_PATHS = sorted(SCRIPTS_DIR.glob("run_*.py"))
 
@@ -80,8 +82,43 @@ def images_lock_matching_scripts():
         IMAGES_LOCK_PATH.write_text(original)
 
 
+@pytest.fixture
+def temp_config_file(monkeypatch):
+    """A scripts/config.py pointing at the local dev network, for the duration of
+    the subprocess tests below -- restored (or removed) unconditionally
+    afterward, so a developer's own real config.py is never disturbed.
+
+    Built from config.example.py's own template (REPLACE_ME values swapped for
+    the dev network's fixed ones), not a hand-written duplicate, so this fixture
+    can't silently drift out of sync with the real template's structure.
+    """
+    original = CONFIG_PATH.read_text() if CONFIG_PATH.exists() else None
+    monkeypatch.setenv("MDW_V6_USERNAME", "dev_admin")
+    monkeypatch.setenv("MDW_V6_PASSWORD", "ior8ahP7ahqu3ees")
+    raw = CONFIG_EXAMPLE_PATH.read_text()
+    substitutions = {
+        'SERVER_URL = "REPLACE_ME"': 'SERVER_URL = "http://localhost"',
+        "SERVER_PORT = 443": "SERVER_PORT = 7601",
+        'COLLABORATION_NAME = "REPLACE_ME"': 'COLLABORATION_NAME = "mdw-dev"',
+        'INITIATING_ORG = "REPLACE_ME"': 'INITIATING_ORG = "alpha"',
+    }
+    for old in substitutions:
+        assert old in raw, f"config.example.py changed ({old!r} not found there); update this fixture"
+    dev_config = raw
+    for old, new in substitutions.items():
+        dev_config = dev_config.replace(old, new)
+    CONFIG_PATH.write_text(dev_config)
+    try:
+        yield
+    finally:
+        if original is None:
+            CONFIG_PATH.unlink()
+        else:
+            CONFIG_PATH.write_text(original)
+
+
 @pytest.mark.parametrize("script_path", SCRIPT_PATHS, ids=lambda p: p.name)
-def test_script_runs_up_to_the_login_step(script_path, images_lock_matching_scripts):
+def test_script_runs_up_to_the_login_step(script_path, images_lock_matching_scripts, temp_config_file):
     """Runs the real, unmodified script as a subprocess. No dev network runs
     during `make test`, so it's expected to fail at the actual login attempt
     (`client.authenticate()`) -- getting that far proves every earlier step

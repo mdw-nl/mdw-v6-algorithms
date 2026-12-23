@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from v6run.images_lock import ImagesLock, load_images_lock
+from v6run.profiles import ServerProfile
 from v6run.runstudy import (
     RunnerError,
     _fresh_cryptor,
@@ -231,6 +232,37 @@ def test_run_accepts_a_study_dict_with_no_yaml_file_at_all(study_dict, tmp_path)
     assert result.envelope["status"] == "ok"
     client = fake_cls.instances[-1]
     assert client.task.created_with["description"] == "v6run study (dev / descriptive_statistics)"
+
+
+def test_run_uses_a_given_server_profile_instead_of_resolving_the_study_profile(study_dict, tmp_path):
+    # scripts/config.py (AGENTS.md §9.4) builds a ServerProfile from its own local
+    # constants -- study.profile must never be looked up against v6run init's
+    # profile file in that case, so give it a name no profile/env var defines at
+    # all; this must still work purely from the explicit server_profile.
+    study_dict["profile"] = "no-such-profile-exists-anywhere"
+    out_dir = tmp_path / "out"
+    custom_profile = ServerProfile(
+        name="scripts/config.py",
+        server_url="https://example.org",
+        port=8443,
+        api_path="/api",
+        username="someone",
+        password="hunter2",
+        collaboration="demo",
+        initiating_org="alpha",
+        database_label="custom_label",
+    )
+
+    with patch("v6run.runstudy.Client", _FakeVantage6Client) as fake_cls:
+        result = run(study_dict, out_dir=str(out_dir), server_profile=custom_profile)
+
+    assert result.envelope["status"] == "ok"
+    client = fake_cls.instances[-1]
+    assert client.authenticated_with == ("someone", "hunter2", None)
+    assert client.task.created_with["databases"] == [{"label": "custom_label"}]
+
+    written_run_info = json.loads((out_dir / "run_info.json").read_text())
+    assert written_run_info["profile"] == "scripts/config.py"
 
 
 def test_run_uses_an_explicit_image_override_with_a_warning(study_dict, tmp_path, capsys):

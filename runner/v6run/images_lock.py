@@ -140,9 +140,15 @@ def check_for_newer_release(lock: ImagesLock | None, *, timeout_s: float = 2.0) 
     except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
         return None
     if latest_tag and latest_tag != lock.repo_tag:
-        return (
-            f"A newer runner release exists ({latest_tag}, you have {lock.repo_tag}). To use it: "
-            f'uv tool install --force "git+https://github.com/mdw-nl/mdw-v6-algorithms@'
-            f'{latest_tag}#subdirectory=runner"'
-        )
+        if _git_head_commit() is not None:
+            # Running from a clone (every scripts/*.py use, and any editable/
+            # workspace dev install, AGENTS.md §9.4) -- `uv tool install` isn't
+            # how this install gets updated, `git pull` is.
+            upgrade = "git pull"
+        else:
+            upgrade = (
+                f'uv tool install --force "git+https://github.com/mdw-nl/mdw-v6-algorithms@'
+                f'{latest_tag}#subdirectory=runner"'
+            )
+        return f"A newer runner release exists ({latest_tag}, you have {lock.repo_tag}). To use it: {upgrade}"
     return None

@@ -189,11 +189,12 @@ def test_check_for_newer_release_returns_none_on_any_network_error(monkeypatch, 
     assert check_for_newer_release(sample_lock) is None
 
 
-def test_check_for_newer_release_notices_a_newer_tag(monkeypatch, sample_lock):
+def test_check_for_newer_release_notices_a_newer_tag_from_a_vcs_install(monkeypatch, sample_lock):
     response = MagicMock()
     response.read.return_value = json.dumps({"tag_name": "v2.0.0"}).encode()
     response.__enter__.return_value = response
     monkeypatch.setattr("v6run.images_lock.urllib.request.urlopen", lambda *a, **k: response)
+    monkeypatch.setattr("v6run.images_lock._git_head_commit", lambda: None)
 
     notice = check_for_newer_release(sample_lock)
 
@@ -201,6 +202,22 @@ def test_check_for_newer_release_notices_a_newer_tag(monkeypatch, sample_lock):
     assert "v2.0.0" in notice
     assert "v1.0.0" in notice
     assert "uv tool install --force" in notice
+
+
+def test_check_for_newer_release_suggests_git_pull_from_a_clone(monkeypatch, sample_lock):
+    # Every scripts/*.py run (AGENTS.md §9.4) is from a clone -- `uv tool install`
+    # isn't how that install gets updated.
+    response = MagicMock()
+    response.read.return_value = json.dumps({"tag_name": "v2.0.0"}).encode()
+    response.__enter__.return_value = response
+    monkeypatch.setattr("v6run.images_lock.urllib.request.urlopen", lambda *a, **k: response)
+    monkeypatch.setattr("v6run.images_lock._git_head_commit", lambda: "f" * 40)
+
+    notice = check_for_newer_release(sample_lock)
+
+    assert notice is not None
+    assert "git pull" in notice
+    assert "uv tool install" not in notice
 
 
 def test_check_for_newer_release_is_silent_when_already_on_the_latest(monkeypatch, sample_lock):

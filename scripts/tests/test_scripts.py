@@ -14,19 +14,20 @@ import json
 import re
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
-ALGORITHMS_DIR = REPO_ROOT / "algorithms"
+EXAMPLES_STUDIES_DIR = REPO_ROOT / "examples" / "studies"
+README_PATH = REPO_ROOT / "README.md"
 IMAGES_LOCK_PATH = REPO_ROOT / "runner" / "v6run" / "images.lock"
 CONFIG_PATH = SCRIPTS_DIR / "config.yaml"
 CONFIG_EXAMPLE_PATH = SCRIPTS_DIR / "config.example.yaml"
 
 SCRIPT_PATHS = sorted(SCRIPTS_DIR.glob("run_*.py"))
+STUDY_PATHS = sorted(EXAMPLES_STUDIES_DIR.glob("*.yaml"))
 
 
 def _algorithm_name(script_path: Path) -> str:
@@ -39,47 +40,48 @@ def _script_version(script_path: Path) -> str:
     return match.group(1)
 
 
-def _pyproject_version(algorithm: str) -> str:
-    pyproject = ALGORITHMS_DIR / algorithm / "pyproject.toml"
-    with pyproject.open("rb") as f:
-        return tomllib.load(f)["project"]["version"]
+def _study_algorithm_and_version(study_path: Path) -> tuple[str, str]:
+    text = study_path.read_text()
+    algorithm = re.search(r"^algorithm:\s*(\S+)", text, re.MULTILINE)
+    version = re.search(r"^version:\s*(\S+)", text, re.MULTILINE)
+    assert algorithm and version, f"{study_path} has no 'algorithm:'/'version:' field"
+    return algorithm.group(1), version.group(1)
+
+
+def _images_lock_version(algorithm: str) -> str:
+    lock = json.loads(IMAGES_LOCK_PATH.read_text())
+    assert algorithm in lock["images"], f"images.lock has no entry for '{algorithm}'"
+    return lock["images"][algorithm]["version"]
 
 
 @pytest.mark.parametrize("script_path", SCRIPT_PATHS, ids=lambda p: p.name)
-def test_version_matches_pyproject_toml(script_path):
-    # Regression test for the README's stale-example bug (logistic_regression
-    # "1.2.0", which was never a real released version): a script's own VERSION
-    # must track its algorithm's actual pyproject.toml, not drift from it.
+def test_script_version_matches_images_lock(script_path):
+    # release.yml's sync-versions step keeps this in sync at every release, so
+    # developers never hand-bump it -- a script on main always targets an image
+    # that's actually been released, including in the gap between an algorithm's
+    # pyproject.toml version bump and the release that actually ships it.
     algorithm = _algorithm_name(script_path)
-    assert _script_version(script_path) == _pyproject_version(algorithm)
+    assert _script_version(script_path) == _images_lock_version(algorithm)
 
 
-@pytest.fixture
-def images_lock_matching_scripts():
-    """Swap the real images.lock for one whose versions match every script's
-    current VERSION, for the duration of the subprocess tests below -- restored
-    unconditionally afterward.
+@pytest.mark.parametrize("study_path", STUDY_PATHS, ids=lambda p: p.name)
+def test_example_study_version_matches_images_lock(study_path):
+    algorithm, version = _study_algorithm_and_version(study_path)
+    assert version == _images_lock_version(algorithm)
 
-    Scripts are deliberately kept a step ahead of images.lock (set to the
-    version about to be released, AGENTS.md §11): the real, not-yet-released
-    lock would otherwise reject every script at validate() before it ever
-    reached the login step these tests check for.
-    """
-    original = IMAGES_LOCK_PATH.read_text()
-    fake = {
-        "commit": "0" * 40,
-        "format": 1,
-        "repo_tag": "vtest",
-        "images": {
-            _algorithm_name(p): {"version": _script_version(p), "digest": "sha256:" + "0" * 64}
-            for p in SCRIPT_PATHS
-        },
-    }
-    IMAGES_LOCK_PATH.write_text(json.dumps(fake))
-    try:
-        yield
-    finally:
-        IMAGES_LOCK_PATH.write_text(original)
+
+def test_readme_install_command_matches_images_lock_repo_tag():
+    # The README's first install command (a real pinned tag, unlike its other
+    # two mentions of this URL, which use a literal "<new-version>"/"<old-version>"
+    # placeholder) must track the actual latest release -- release.yml's
+    # sync-versions step updates it for every final (non pre-release) release.
+    lock = json.loads(IMAGES_LOCK_PATH.read_text())
+    match = re.search(
+        r'uv tool install "git\+https://github\.com/mdw-nl/mdw-v6-algorithms@(v\S+?)#subdirectory=runner"',
+        README_PATH.read_text(),
+    )
+    assert match, "README.md's first install command not found"
+    assert match.group(1) == lock["repo_tag"]
 
 
 @pytest.fixture
@@ -120,8 +122,10 @@ def temp_config_file(monkeypatch):
 
 
 @pytest.mark.parametrize("script_path", SCRIPT_PATHS, ids=lambda p: p.name)
-def test_script_runs_up_to_the_login_step(script_path, images_lock_matching_scripts, temp_config_file):
-    """Runs the real, unmodified script as a subprocess. No dev network runs
+def test_script_runs_up_to_the_login_step(script_path, temp_config_file):
+    """Runs the real, unmodified script as a subprocess, against the real,
+    committed images.lock -- no faking needed, since release.yml's sync-versions
+    step keeps every script's VERSION equal to it already. No dev network runs
     during `make test`, so it's expected to fail at the actual login attempt
     (`client.authenticate()`) -- getting that far proves every earlier step
     (import, STUDY construction, params validation, profile/image resolution)

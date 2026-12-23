@@ -22,6 +22,11 @@ Subcommands:
                      still has to cover every example study, not none, or it's an
                      empty matrix, which GitHub Actions itself refuses to run.
   build          -- do the real work: build, push, and write the new lock file.
+  sync-versions  -- after `build` writes the new images.lock, bring every other
+                     place that names a version back in sync with it:
+                     scripts/run_*.py's VERSION, examples/studies/*.yaml's
+                     version:, and (final releases only) README.md's first
+                     install command's tag.
   verify-public  -- confirm a list of images can be pulled with no registry
                      credentials at all (AGENTS.md §11.1: images must be public).
 """
@@ -43,6 +48,9 @@ ALGORITHMS_DIR = REPO_ROOT / "algorithms"
 V6CORE_PYPROJECT = REPO_ROOT / "packages" / "v6core" / "pyproject.toml"
 VERSIONS_TOML = REPO_ROOT / "versions.toml"
 DEFAULT_LOCK_PATH = REPO_ROOT / "runner" / "v6run" / "images.lock"
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+EXAMPLES_STUDIES_DIR = REPO_ROOT / "examples" / "studies"
+README_PATH = REPO_ROOT / "README.md"
 
 LOCK_FORMAT = 1
 
@@ -250,6 +258,84 @@ def _git_head() -> str:
     ).stdout.strip()
 
 
+_SCRIPT_VERSION_RE = re.compile(r'^VERSION = "[^"]+"', re.MULTILINE)
+_STUDY_ALGORITHM_RE = re.compile(r"^algorithm:\s*(\S+)", re.MULTILINE)
+_STUDY_VERSION_RE = re.compile(r"^version:\s*\S+", re.MULTILINE)
+# Only the first install command (a real, pinned tag) -- the other two mentions
+# of this URL in README.md use a literal "<new-version>"/"<old-version>"
+# placeholder, not a version, and must never be touched.
+_README_INSTALL_RE = re.compile(
+    r'(uv tool install "git\+https://github\.com/mdw-nl/mdw-v6-algorithms@)'
+    r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+    r'(#subdirectory=runner")'
+)
+
+
+def _is_prerelease(repo_tag: str) -> bool:
+    """A semver pre-release suffix (-test, -rc.1, ...) lives before any '+' build
+    metadata component -- the same split release.yml's bash does for its own
+    GitHub-release --prerelease flag, so there's one definition of "final
+    release", not two that could drift apart."""
+    return "-" in repo_tag.split("+", 1)[0]
+
+
+def sync_script_versions(lock: dict) -> list[Path]:
+    """Rewrite every `scripts/run_<name>.py`'s `VERSION` to match `lock` -- so a
+    script on `main` always targets an image that's actually been released, never
+    one still mid-bump in an algorithm's own `pyproject.toml` (a developer bumping
+    that ahead of a release must never have to also hand-edit scripts/). Returns
+    the files actually changed."""
+    changed = []
+    for script_path in sorted(SCRIPTS_DIR.glob("run_*.py")):
+        algorithm = script_path.stem.removeprefix("run_")
+        entry = lock["images"].get(algorithm)
+        if entry is None:
+            continue
+        text = script_path.read_text()
+        new_text = _SCRIPT_VERSION_RE.sub(f'VERSION = "{entry["version"]}"', text, count=1)
+        if new_text != text:
+            script_path.write_text(new_text)
+            changed.append(script_path)
+    return changed
+
+
+def sync_example_study_versions(lock: dict) -> list[Path]:
+    """Rewrite every `examples/studies/*.yaml`'s `version:` to match `lock`, keyed
+    by that file's own `algorithm:` field, not its filename --
+    `logistic_regression_admm.yaml` is `algorithm: logistic_regression`, a
+    parameter variant of the same image, not a separate one. Never touches a
+    study's own `image:` dev-registry override."""
+    changed = []
+    for study_path in sorted(EXAMPLES_STUDIES_DIR.glob("*.yaml")):
+        text = study_path.read_text()
+        match = _STUDY_ALGORITHM_RE.search(text)
+        if match is None:
+            continue
+        entry = lock["images"].get(match.group(1))
+        if entry is None:
+            continue
+        new_text = _STUDY_VERSION_RE.sub(f"version: {entry['version']}", text, count=1)
+        if new_text != text:
+            study_path.write_text(new_text)
+            changed.append(study_path)
+    return changed
+
+
+def sync_readme_install_version(lock: dict) -> list[Path]:
+    """Rewrite README.md's first install command's tag to `lock['repo_tag']` --
+    but only for a final release. A pre-release (`-test`, `-rc.1`, ...) is a
+    throwaway/verification build, never what a researcher should be told to
+    install, so it's left alone."""
+    if not lock.get("repo_tag") or _is_prerelease(lock["repo_tag"]):
+        return []
+    text = README_PATH.read_text()
+    new_text, count = _README_INSTALL_RE.subn(rf"\g<1>{lock['repo_tag']}\g<2>", text, count=1)
+    if count and new_text != text:
+        README_PATH.write_text(new_text)
+        return [README_PATH]
+    return []
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -267,6 +353,15 @@ def main(argv: list[str] | None = None) -> int:
     build_parser.add_argument("--previous-lock", default=str(DEFAULT_LOCK_PATH))
     build_parser.add_argument("--output", default=str(DEFAULT_LOCK_PATH))
     build_parser.add_argument("--commit", default=None, help="Defaults to `git rev-parse HEAD`.")
+
+    sync_parser = sub.add_parser(
+        "sync-versions",
+        help=(
+            "Sync scripts/run_*.py, examples/studies/*.yaml, and (final releases "
+            "only) README.md's install command, from images.lock."
+        ),
+    )
+    sync_parser.add_argument("--lock", default=str(DEFAULT_LOCK_PATH))
 
     verify_parser = sub.add_parser("verify-public", help="Confirm images can be pulled with no credentials.")
     verify_parser.add_argument("--lock", default=str(DEFAULT_LOCK_PATH))
@@ -290,6 +385,19 @@ def main(argv: list[str] | None = None) -> int:
         new_lock = build_lock(args.repository, previous, commit, args.repo_tag)
         Path(args.output).write_text(json.dumps(new_lock, indent=2, sort_keys=True) + "\n")
         print(f"Wrote {args.output}")
+        return 0
+
+    if args.command == "sync-versions":
+        lock = load_lock(Path(args.lock))
+        changed = [
+            *sync_script_versions(lock),
+            *sync_example_study_versions(lock),
+            *sync_readme_install_version(lock),
+        ]
+        for path in changed:
+            print(f"Updated {path.relative_to(REPO_ROOT)}")
+        if not changed:
+            print("Nothing to sync -- scripts/examples/README already match images.lock.")
         return 0
 
     if args.command == "verify-public":

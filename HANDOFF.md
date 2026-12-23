@@ -169,7 +169,9 @@ when this behaviour changed, so nothing covers it today.
 
 3. **(done)** Changelogs: each image has a new entry with a "Results change: yes/no"
    line and a "don't use version X, because ..." note for the old one.
-4. **(done)** `version:` updated in `examples/studies/*.yaml`.
+4. **(done)** `version:` updated in `examples/studies/*.yaml`. Done by hand for this
+   release; `release.yml`'s `sync-versions` step now does this automatically for
+   every future one (see item 7) -- never hand-bump it again.
 5. `make data && make lint && make test`, then `make smoke` on `healthy` and `faulty`.
    `make lint`/`make test` confirmed green; `make smoke` (needs the dev network) not
    yet run.
@@ -180,8 +182,14 @@ when this behaviour changed, so nothing covers it today.
      rebuilt.
    - The same rule means a **forgotten version bump ships the old image without an
      error**. Run `make release-plan` first: it must list all six images.
-7. Afterwards: change the install command in `README.md` to the new tag, install it
-   cleanly, and run one study without an `image:` override.
+7. **No longer a manual step.** `release.yml` now runs
+   `release/build_images_lock.py sync-versions` right after writing `images.lock`,
+   in the same commit: it updates every `scripts/run_*.py`'s `VERSION`, every
+   `examples/studies/*.yaml`'s `version:`, and -- final releases only, never a
+   `-test`/`-rc` pre-release -- the tag in README.md's first install command.
+   Still worth doing by hand once after a release: install the new tag cleanly and
+   run one study without an `image:` override, to confirm the synced versions
+   actually work end to end.
 8. Tell researchers to upgrade and to change `version` in their study files. Tell node
    admins too: the recommended `allowed_algorithms` pattern still allows the old images.
 

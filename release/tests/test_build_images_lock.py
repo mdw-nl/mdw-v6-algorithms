@@ -186,3 +186,112 @@ def test_push_with_retries_raises_with_full_output_after_exhausting_attempts(mon
 
     with pytest.raises(RuntimeError, match="denied"):
         bil._push_with_retries("ghcr.io/org/repo/alpha_algo:1.0.0")
+
+
+@pytest.fixture
+def fake_release_tree(tmp_path, monkeypatch):
+    """A fabricated scripts/, examples/studies/ and README.md tree, so
+    sync-versions tests don't depend on (or break against) this repo's own
+    real, ever-changing files."""
+    scripts_dir = tmp_path / "scripts"
+    scripts_dir.mkdir()
+    (scripts_dir / "run_alpha_algo.py").write_text(
+        'VERSION = "1.0.0"  # a released version of this image -- see runner/v6run/images.lock\n'
+    )
+    (scripts_dir / "run_beta_algo.py").write_text(
+        'VERSION = "2.2.0"  # a released version of this image -- see runner/v6run/images.lock\n'
+    )
+
+    studies_dir = tmp_path / "examples" / "studies"
+    studies_dir.mkdir(parents=True)
+    (studies_dir / "alpha_algo.yaml").write_text(
+        "study_format: 1\nprofile: dev\nalgorithm: alpha_algo\nversion: 1.0.0\noutput: results/alpha_algo\n"
+    )
+    # A second study for the SAME algorithm as another one, under an unrelated
+    # filename -- the real repo's logistic_regression_admm.yaml is exactly this
+    # shape (algorithm: logistic_regression, not "logistic_regression_admm").
+    (studies_dir / "beta_algo_variant.yaml").write_text(
+        "study_format: 1\nprofile: dev\nalgorithm: beta_algo\nversion: 2.2.0\noutput: results/beta_algo\n"
+    )
+
+    readme_path = tmp_path / "README.md"
+    readme_path.write_text(
+        "## Install\n\n"
+        '```bash\nuv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@'
+        'v1.0.0#subdirectory=runner"\n```\n\n'
+        "Upgrading:\n\n"
+        '```bash\nuv tool install --force "git+https://github.com/mdw-nl/mdw-v6-algorithms@'
+        'v<new-version>#subdirectory=runner"\n```\n'
+    )
+
+    monkeypatch.setattr(bil, "SCRIPTS_DIR", scripts_dir)
+    monkeypatch.setattr(bil, "EXAMPLES_STUDIES_DIR", studies_dir)
+    monkeypatch.setattr(bil, "README_PATH", readme_path)
+    return {"scripts_dir": scripts_dir, "studies_dir": studies_dir, "readme_path": readme_path}
+
+
+_SYNC_SAMPLE_LOCK = {
+    "format": 1,
+    "repo_tag": "v1.1.0",
+    "commit": "abc123",
+    "images": {
+        "alpha_algo": {"version": "1.1.0", "digest": "sha256:" + "a" * 64},  # bumped
+        "beta_algo": {"version": "2.2.0", "digest": "sha256:" + "b" * 64},  # unchanged
+    },
+}
+
+
+def test_is_prerelease():
+    assert bil._is_prerelease("v1.1.0") is False
+    assert bil._is_prerelease("v1.1.0+build.5") is False  # build metadata, not a pre-release
+    assert bil._is_prerelease("v1.1.0-rc.1") is True
+    assert bil._is_prerelease("v1.1.0-test") is True
+    assert bil._is_prerelease("v1.1.0-rc.1+build.5") is True
+
+
+def test_sync_script_versions_updates_only_mismatched_scripts(fake_release_tree):
+    changed = bil.sync_script_versions(_SYNC_SAMPLE_LOCK)
+
+    assert [p.name for p in changed] == ["run_alpha_algo.py"]
+    updated = (fake_release_tree["scripts_dir"] / "run_alpha_algo.py").read_text()
+    assert 'VERSION = "1.1.0"' in updated
+    assert "images.lock" in updated  # trailing comment preserved
+    assert 'VERSION = "2.2.0"' in (fake_release_tree["scripts_dir"] / "run_beta_algo.py").read_text()
+
+
+def test_sync_script_versions_skips_an_algorithm_with_no_lock_entry(fake_release_tree):
+    (fake_release_tree["scripts_dir"] / "run_gamma_algo.py").write_text('VERSION = "0.1.0"\n')
+
+    changed = bil.sync_script_versions(_SYNC_SAMPLE_LOCK)
+
+    assert "run_gamma_algo.py" not in [p.name for p in changed]
+    assert 'VERSION = "0.1.0"' in (fake_release_tree["scripts_dir"] / "run_gamma_algo.py").read_text()
+
+
+def test_sync_example_study_versions_keys_off_the_algorithm_field_not_filename(fake_release_tree):
+    changed = bil.sync_example_study_versions(_SYNC_SAMPLE_LOCK)
+
+    assert [p.name for p in changed] == ["alpha_algo.yaml"]
+    assert "version: 1.1.0" in (fake_release_tree["studies_dir"] / "alpha_algo.yaml").read_text()
+    # beta_algo's version didn't change, so its oddly-named study file (matching
+    # logistic_regression_admm.yaml's real shape) is correctly left alone.
+    assert "version: 2.2.0" in (fake_release_tree["studies_dir"] / "beta_algo_variant.yaml").read_text()
+
+
+def test_sync_readme_install_version_updates_the_first_command_only(fake_release_tree):
+    changed = bil.sync_readme_install_version(_SYNC_SAMPLE_LOCK)
+
+    assert changed == [fake_release_tree["readme_path"]]
+    text = fake_release_tree["readme_path"].read_text()
+    assert "mdw-v6-algorithms@v1.1.0#subdirectory=runner" in text
+    # The placeholder in the second (upgrade) command must never be touched.
+    assert "mdw-v6-algorithms@v<new-version>#subdirectory=runner" in text
+
+
+def test_sync_readme_install_version_is_a_noop_for_a_prerelease(fake_release_tree):
+    prerelease_lock = {**_SYNC_SAMPLE_LOCK, "repo_tag": "v1.1.0-rc.1"}
+
+    changed = bil.sync_readme_install_version(prerelease_lock)
+
+    assert changed == []
+    assert "mdw-v6-algorithms@v1.0.0#subdirectory=runner" in fake_release_tree["readme_path"].read_text()

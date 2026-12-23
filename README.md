@@ -1,10 +1,11 @@
 # mdw-v6-algorithms
 
 Ready-made statistical analyses for [vantage6](https://vantage6.ai). You run them from
-your own computer with one command, `v6run`. The data stays at each organization.
+your own computer, with a command or with a Python script. The data stays at each
+organization.
 
-You don't have to change any code. Column names, how an outcome is coded and privacy
-limits all go in a small text file, the **study file**.
+You don't have to write or change an algorithm. You only fill in settings, such as column
+names, how an outcome is coded and privacy limits.
 
 | Algorithm | Use it for |
 |---|---|
@@ -18,41 +19,54 @@ limits all go in a small text file, the **study file**.
 **On this page**
 
 1. [How it works](#how-it-works)
-2. [Before you start](#before-you-start)
-3. [Install](#install)
-4. [Connect to your server: `v6run init`](#connect-to-your-server-v6run-init)
-5. [Security: passwords, keys and 2FA](#security-passwords-keys-and-2fa)
-6. [Running a study](#running-a-study)
-7. [Reading the results](#reading-the-results)
-8. [Algorithm settings](#algorithm-settings)
-9. [Running from Python](#running-from-python)
-10. [Troubleshooting](#troubleshooting)
-11. [Versions and reproducibility](#versions-and-reproducibility)
-12. [For node admins](#for-node-admins)
-13. [For developers](#for-developers)
+2. [Two ways to run a study](#two-ways-to-run-a-study)
+3. [Before you start](#before-you-start)
+4. [Install](#install)
+5. [Connect to your server: `v6run init`](#connect-to-your-server-v6run-init)
+6. [Security: passwords, keys and 2FA](#security-passwords-keys-and-2fa)
+7. [Running a study](#running-a-study)
+8. [Reading the results](#reading-the-results)
+9. [Algorithm settings](#algorithm-settings)
+10. [Running from Python](#running-from-python)
+11. [Troubleshooting](#troubleshooting)
+12. [Versions and reproducibility](#versions-and-reproducibility)
+13. [For node admins](#for-node-admins)
+14. [For developers](#for-developers)
 
 ## How it works
 
 ```
-your computer (v6run)  -->  vantage6 server  -->  a node at each organization
-                                                  (runs the algorithm on its own data)
+your computer  -->  vantage6 server  -->  a node at each organization
+                                          (runs the algorithm on its own data)
 ```
 
-1. `v6run` logs in to the server as you and sends your study.
+1. Your computer logs in to the server as you and sends your study.
 2. Each organization's **node** runs the algorithm on its own data and returns only
    summary numbers.
-3. The algorithm combines those numbers, and `v6run` saves the result on your computer.
+3. The algorithm combines those numbers, and the result is saved on your computer.
 
-You are only connecting to an existing network. `v6run` doesn't create or change a node.
+You are only connecting to an existing network. You don't create or change a node.
 
-You work with two files:
+## Two ways to run a study
 
-| File | What it says | How often you make it |
+Both ways run the same algorithms, do the same checks and save the same results. Pick one;
+you don't need the other.
+
+| | **1. The `v6run` command** (recommended) | **2. Python scripts** |
 |---|---|---|
-| **Profile** | *How to connect*: server, collaboration, username, key location | Once, with `v6run init` |
-| **Study file** | *What to calculate*: algorithm, columns, settings | One for each study |
+| Choose it if | You want the simplest route, or you use Windows | You prefer working in Python files |
+| You need | One install command | A copy of this repository (`git clone`) |
+| How to connect | `v6run init` asks you the questions | You fill in `scripts/config.yaml` |
+| What to calculate | A study file (`study.yaml`) | Settings at the top of a script |
+| Your password | In your computer's keychain, or typed each time | In a protected file outside the repository |
+| Start here | [Install](#install) | [Running from Python](#running-from-python) |
 
-Neither of them contains your password.
+The two don't share their connection settings. If you set up `v6run init`, the scripts
+don't use it, and the other way around.
+
+These parts are for both: [Before you start](#before-you-start),
+[Reading the results](#reading-the-results), [Algorithm settings](#algorithm-settings) and
+[Troubleshooting](#troubleshooting).
 
 ## Before you start
 
@@ -71,6 +85,9 @@ Also ask the node admins whether they have
 [approved the images](#for-node-admins) of the version you're going to use.
 
 ## Install
+
+*For the `v6run` command. Using the Python scripts? Go to
+[Running from Python](#running-from-python).*
 
 You need `git` and [`uv`](https://docs.astral.sh/uv/). You don't need Docker.
 
@@ -149,7 +166,8 @@ There are three different secrets:
 
 ### Your password
 
-There are three ways to give `v6run` your password:
+There are three ways to give `v6run` your password. (The Python scripts always use a
+credentials file; see [`scripts/README.md`](scripts/README.md).)
 
 | Method | Choose it when | Where the password is |
 |---|---|---|
@@ -358,7 +376,10 @@ Always check the **status** first:
 
 ## Algorithm settings
 
-These settings go under `params` in your study file. `v6run new <algorithm>` creates a file
+These settings go under `params` in your study file. In a Python script they have the same
+names and go in the script; see [Running from Python](#running-from-python).
+
+`v6run new <algorithm>` creates a file
 with all of them: required settings are empty, and optional ones are switched off with a
 `#`. Remove the `#` to change one.
 
@@ -624,25 +645,47 @@ Most studies never need these.
 
 ## Running from Python
 
-You can also run a study from a Python file. The `scripts/` folder has one ready-made
-script for each algorithm. For these you need a copy of this repository:
+The `scripts/` folder has one ready-made script for each algorithm. You don't need
+`v6run init` or a study file, and you don't have to install `v6run` yourself. You do need
+`git` and [`uv`](https://docs.astral.sh/uv/). This is written for Linux and macOS; on
+Windows, use the `v6run` command.
+
+[**`scripts/README.md`**](scripts/README.md) explains every step. In short:
+
+**1. Get the repository**
 
 ```bash
 git clone https://github.com/mdw-nl/mdw-v6-algorithms
 cd mdw-v6-algorithms
-cp scripts/config.example.yaml scripts/config.yaml
-uv run python scripts/run_logistic_regression.py
 ```
 
-This folder does **not** use `v6run init`. Instead, fill in `scripts/config.yaml`
-(server, collaboration, your organization, database label, private key path) and set
-your username and password as environment variables — see
-[`scripts/README.md`](scripts/README.md) for the exact steps. `scripts/config.yaml` is
-never saved to Git.
+**2. Fill in how to connect** (once)
 
-Then change the settings at the top of whichever script you run: the organizations and
-the columns. It validates and saves its results the same way `v6run` does. See
-[`runner/README.md`](runner/README.md) for using `v6run` in your own code.
+```bash
+cp scripts/config.example.yaml scripts/config.yaml
+```
+
+Open `scripts/config.yaml` and replace every `REPLACE_ME`.
+
+**3. Put your username and password in a file outside the repository** (once), then load
+that file in every new terminal. See
+[step 3 of the guide](scripts/README.md#3-store-your-username-and-password).
+
+**4. Check your setup**
+
+```bash
+uv run python scripts/check_config.py
+```
+
+**5. Copy a script, change the settings at the top, and run it**
+
+```bash
+cp scripts/run_descriptive_statistics.py scripts/my_first_study.py
+uv run python scripts/my_first_study.py
+```
+
+To start studies from your own program or notebook, see
+[`runner/README.md`](runner/README.md).
 
 ## Troubleshooting
 
@@ -657,6 +700,8 @@ the columns. It validates and saves its results the same way `v6run` does. See
 | `does not match this organization's public key`, or no public key registered | **Stop.** Ask your node admin for the existing key |
 | `is readable by group or others` | Run the `chmod 600` command it shows. Your study still runs |
 | `Login did not complete` | 2FA isn't set up yet. Scan the QR code it shows, then try again |
+| `KeyError: 'id'` right after logging in | The collaboration is probably encrypted, but you didn't fill in a private key |
+| `Missing required environment variable 'MDW_V6_...'` | Python scripts: load your credentials file in this terminal |
 
 **Running**
 

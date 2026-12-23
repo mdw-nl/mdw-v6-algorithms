@@ -14,9 +14,14 @@ created, and produce the exact same `result.json`/`params.json`/`run_info.json`/
 
 ## Prerequisites
 
-1. Everything in the root README's **Install** section (`uv`, and `v6run`
+1. **A clone of this repo.** Unlike the CLI (`uv tool install
+   "git+https://..."`, no clone needed), these scripts are files you run
+   directly — `git clone` the repo and run them from inside it. `scripts/*.py`
+   also each depend on their sibling `scripts/_shared.py`, which only resolves
+   when both live in the same checkout.
+2. Everything in the root README's **Install** section (`uv`, and `v6run`
    installed from this repo).
-2. `v6run init` — **done once, exactly as for the CLI.** These scripts use the
+3. `v6run init` — **done once, exactly as for the CLI.** These scripts use the
    same profile file and OS-keychain-stored password `v6run init` already set up;
    there is nothing new to configure here. See the root README's **Security**
    section before pointing a script at anything other than the local dev network
@@ -26,7 +31,7 @@ created, and produce the exact same `result.json`/`params.json`/`run_info.json`/
 ## Running a script
 
 ```bash
-uv run python scripts/logistic_regression.py
+uv run python scripts/run_logistic_regression.py
 ```
 
 Each script's top-of-file constants are the whole study: which profile to use

@@ -96,7 +96,7 @@ looks like:
 study_format: 1
 profile: myproject              # written by `v6run init`
 algorithm: logistic_regression
-version: 1.2.0                  # a released version of this image, never "latest"
+version: 0.2.1                  # a released version of this image, never "latest"
 # organizations: [alpha, beta]  # optional; omit for every organization in the collaboration
 output: results/logreg
 params:
@@ -147,7 +147,7 @@ independently-executable `.py` file per algorithm — edit its top-of-file
 constants (profile, version, organizations, parameters), then just run it:
 
 ```bash
-uv run python scripts/logistic_regression.py
+uv run python scripts/run_logistic_regression.py
 ```
 
 It validates and runs the exact same way `v6run run` does (same params model,

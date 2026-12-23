@@ -32,7 +32,7 @@ from v6run import run, validate
 study = {
     "profile": "myproject",
     "algorithm": "logistic_regression",
-    "version": "1.2.0",
+    "version": "0.2.1",
     "params": {"predictor_cols": ["age", "bmi"], "outcome_col": "vital_status"},
     "output": "results/logreg",
 }

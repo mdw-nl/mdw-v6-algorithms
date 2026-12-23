@@ -1,0 +1,103 @@
+"""Regression tests for scripts/*.py (AGENTS.md §9.4).
+
+Every script used to fail with "Could not import '<name>.params'": each one had
+the same name as its own algorithm package, so running `python
+scripts/<name>.py` put `scripts/` first on `sys.path`, and the script shadowed
+the installed package it needed to import. Fixed by renaming every script to
+`run_<name>.py`. That bug only reproduces when a script is actually executed
+(sys.path[0] is only set this way for the thing Python was told to run), not
+when imported in-process, so the regression test below runs each one as a real
+subprocess rather than importing it.
+"""
+
+import json
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+ALGORITHMS_DIR = REPO_ROOT / "algorithms"
+IMAGES_LOCK_PATH = REPO_ROOT / "runner" / "v6run" / "images.lock"
+
+SCRIPT_PATHS = sorted(SCRIPTS_DIR.glob("run_*.py"))
+
+
+def _algorithm_name(script_path: Path) -> str:
+    return script_path.stem.removeprefix("run_")
+
+
+def _script_version(script_path: Path) -> str:
+    match = re.search(r'^VERSION = "([^"]+)"', script_path.read_text(), re.MULTILINE)
+    assert match, f"{script_path} has no VERSION constant"
+    return match.group(1)
+
+
+def _pyproject_version(algorithm: str) -> str:
+    pyproject = ALGORITHMS_DIR / algorithm / "pyproject.toml"
+    with pyproject.open("rb") as f:
+        return tomllib.load(f)["project"]["version"]
+
+
+@pytest.mark.parametrize("script_path", SCRIPT_PATHS, ids=lambda p: p.name)
+def test_version_matches_pyproject_toml(script_path):
+    # Regression test for the README's stale-example bug (logistic_regression
+    # "1.2.0", which was never a real released version): a script's own VERSION
+    # must track its algorithm's actual pyproject.toml, not drift from it.
+    algorithm = _algorithm_name(script_path)
+    assert _script_version(script_path) == _pyproject_version(algorithm)
+
+
+@pytest.fixture
+def images_lock_matching_scripts():
+    """Swap the real images.lock for one whose versions match every script's
+    current VERSION, for the duration of the subprocess tests below -- restored
+    unconditionally afterward.
+
+    Scripts are deliberately kept a step ahead of images.lock (set to the
+    version about to be released, AGENTS.md §11): the real, not-yet-released
+    lock would otherwise reject every script at validate() before it ever
+    reached the login step these tests check for.
+    """
+    original = IMAGES_LOCK_PATH.read_text()
+    fake = {
+        "commit": "0" * 40,
+        "format": 1,
+        "repo_tag": "vtest",
+        "images": {
+            _algorithm_name(p): {"version": _script_version(p), "digest": "sha256:" + "0" * 64}
+            for p in SCRIPT_PATHS
+        },
+    }
+    IMAGES_LOCK_PATH.write_text(json.dumps(fake))
+    try:
+        yield
+    finally:
+        IMAGES_LOCK_PATH.write_text(original)
+
+
+@pytest.mark.parametrize("script_path", SCRIPT_PATHS, ids=lambda p: p.name)
+def test_script_runs_up_to_the_login_step(script_path, images_lock_matching_scripts):
+    """Runs the real, unmodified script as a subprocess. No dev network runs
+    during `make test`, so it's expected to fail at the actual login attempt
+    (`client.authenticate()`) -- getting that far proves every earlier step
+    (import, STUDY construction, params validation, profile/image resolution)
+    succeeded.
+    """
+    result = subprocess.run(
+        [sys.executable, str(script_path)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    output = result.stdout + result.stderr
+    assert "Could not import" not in output, output
+    assert "Invalid study" not in output, output
+    assert "Traceback (most recent call last)" not in output, output
+    assert "Authentication failed" in output, output
+    assert result.returncode == 1

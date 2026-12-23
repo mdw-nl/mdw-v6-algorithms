@@ -25,15 +25,14 @@ git: `git show 16207f7:HANDOFF.md`.
   unreachable). The test server ran on Python 3.10, so it did not exercise the base64
   bug under "Known traps".
 
-## Current work: three bugs to fix first
+## Three bugs, fixed and committed -- not yet released
 
-All three are in the released `v1.0.0` images. **Fix them before running on real patient
-data.** Each fix below was tried in a throwaway copy and worked. None of it is
-committed, and the regression tests still have to be written.
+All three were in the released `v1.0.0` images. Fixed on `main` with regression tests
+(commits "Fix 1", "Fix 2", "Fix 3"). **Not yet released:** `images.lock` and the
+published GHCR images still need an actual release (`make release`) before a real run
+picks any of this up -- see "Releasing the fixes" below for what's already done there.
 
-Suggested order: 1, 2, 3 as separate PRs, then one release.
-
-**Until fix 1 is released:** ask node admins to set `share_algorithm_logs: false` in the
+**Until that release ships:** ask node admins to set `share_algorithm_logs: false` in the
 node config. That closes the log route (1b), but not the subtask route (1a).
 
 ### Fix 1: patient values leak through error messages
@@ -153,15 +152,13 @@ when this behaviour changed, so nothing covers it today.
 
 ### Releasing the fixes
 
-1. **First fix the runner test fixture, or `main` goes red at the release commit.**
-   `runner/tests/conftest.py` hard-codes `descriptive_statistics` `0.1.0`, but the tests
-   check it against the real `images.lock`, which the release rewrites after CI has run.
-   With bumped versions in the lock, 12 runner tests fail. Read the version from
-   `load_images_lock()` instead.
-2. **Bump all six images.** A `v6core` change only ships in images whose own version is
-   bumped. Change both `pyproject.toml` and `ALGORITHM_VERSION` in `entrypoints.py`.
+1. **(done)** Fixed the runner test fixture so `main` won't go red at the release commit:
+   `runner/tests/conftest.py`/`test_runstudy.py` now read the expected version from
+   `load_images_lock()` instead of hard-coding `descriptive_statistics` `0.1.0`.
+2. **(done)** Bumped all six images' `pyproject.toml` and `ALGORITHM_VERSION` (and
+   `packages/v6core/pyproject.toml`, 0.1.0 to 0.1.1):
 
-   | Image | From | Suggested | Fixes |
+   | Image | From | Now | Fixes |
    |---|---|---|---|
    | `linear_regression` | 0.1.0 | 0.1.1 | 1 |
    | `logistic_regression` | 0.2.0 | 0.2.1 | 1 |
@@ -170,15 +167,15 @@ when this behaviour changed, so nothing covers it today.
    | `cox_regression` | 0.1.0 | 0.1.1 | 1, 2 |
    | `descriptive_statistics` | 0.1.0 | 0.2.0 | 1b, 3 (new output field) |
 
-   Also bump `packages/v6core/pyproject.toml` (0.1.0 to 0.1.1): every result reports the
-   `v6core` version, so a fixed and an unfixed build must not look the same.
-3. **Changelogs:** each image gets a "Results change: yes/no" line and a clear "don't use
-   version X, because ..." for the old one. Never delete the old images.
-4. Update `version:` in `examples/studies/*.yaml`.
+3. **(done)** Changelogs: each image has a new entry with a "Results change: yes/no"
+   line and a "don't use version X, because ..." note for the old one.
+4. **(done)** `version:` updated in `examples/studies/*.yaml`.
 5. `make data && make lint && make test`, then `make smoke` on `healthy` and `faulty`.
-6. Check that GitHub's **immutable releases** setting is on (Settings, Releases;
-   AGENTS.md §11.1). Nothing records that it was ever switched on.
-   Then the user runs `release.yml` from `main` (for example `1.1.0`).
+   `make lint`/`make test` confirmed green; `make smoke` (needs the dev network) not
+   yet run.
+6. Still open: check that GitHub's **immutable releases** setting is on (Settings,
+   Releases; AGENTS.md §11.1) -- nothing records that it was ever switched on. Then the
+   user runs `release.yml` from `main` (for example `1.1.0`).
    - If it fails halfway, just run it again. Image tags that already exist are reused, not
      rebuilt.
    - The same rule means a **forgotten version bump ships the old image without an

@@ -9,14 +9,15 @@ here prints the same thing `v6run validate`/`v6run run` would for the same study
 import sys
 
 from v6run import RunnerError, run, validate
+from v6run.profiles import UnknownProfileError
 
 
 def run_and_report(study: dict) -> int:
     """Validate `study`, run it if valid, and report the outcome like the CLI does.
 
-    Returns a process exit code: 0 on success, 1 for an invalid study, a runner
-    error (bad profile, unknown organization, a task that never finishes, ...), or
-    an `error` status in the result envelope itself.
+    Returns a process exit code: 0 on success, 1 for an invalid study, an unknown
+    profile, a runner error (unknown organization, a task that never finishes,
+    ...), or an `error` status in the result envelope itself.
     """
     result = validate(study)
     if not result.ok:
@@ -27,7 +28,7 @@ def run_and_report(study: dict) -> int:
 
     try:
         run_result = run(study, out_dir=study["output"])
-    except RunnerError as exc:
+    except (RunnerError, UnknownProfileError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

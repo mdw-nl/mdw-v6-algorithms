@@ -2,7 +2,7 @@
 study.yaml file.
 
 Edit the constants below, then just run this file:
-    uv run python scripts/cox_regression.py
+    uv run python scripts/run_cox_regression.py
 
 Every parameter's exact meaning and every option this file doesn't show lives in
 algorithms/cox_regression/README.md -- this file only covers the common case.
@@ -20,7 +20,7 @@ import sys
 from _shared import run_and_report
 
 PROFILE = "dev"  # name written by `v6run init`; "dev" = the local dev network
-VERSION = "0.1.0"  # a released version of this image -- see runner/v6run/images.lock
+VERSION = "0.1.1"  # a released version of this image -- see runner/v6run/images.lock
 ORGANIZATIONS = None  # None = every organization in the collaboration; or e.g. ["alpha", "beta"]
 
 TIME_COL = "time_to_event"  # non-negative numeric time-to-event/censoring duration

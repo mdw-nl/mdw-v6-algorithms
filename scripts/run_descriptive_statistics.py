@@ -2,7 +2,7 @@
 a study.yaml file.
 
 Edit the constants below, then just run this file:
-    uv run python scripts/descriptive_statistics.py
+    uv run python scripts/run_descriptive_statistics.py
 
 Every parameter's exact meaning and every option this file doesn't show lives in
 algorithms/descriptive_statistics/README.md -- this file only covers the common
@@ -16,7 +16,7 @@ import sys
 from _shared import run_and_report
 
 PROFILE = "dev"  # name written by `v6run init`; "dev" = the local dev network
-VERSION = "0.1.0"  # a released version of this image -- see runner/v6run/images.lock
+VERSION = "0.2.0"  # a released version of this image -- see runner/v6run/images.lock
 ORGANIZATIONS = None  # None = every organization in the collaboration; or e.g. ["alpha", "beta"]
 
 # Per-column statistics to compute: {column: {"stats": [...]}}. Each column's own

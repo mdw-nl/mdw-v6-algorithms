@@ -7,7 +7,7 @@ from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from v6run.images_lock import ImagesLock
+from v6run.images_lock import ImagesLock, load_images_lock
 from v6run.runstudy import (
     RunnerError,
     _fresh_cryptor,
@@ -20,12 +20,23 @@ from v6run.runstudy import (
 
 #: Matches study_dict's algorithm/version exactly, so most tests don't have to
 #: think about images.lock at all -- just that *some* image resolves so the rest
-#: of run() can proceed. Isolates tests from this repo's real, ever-changing
-#: runner/v6run/images.lock (bundled since the v0.0.1-test release).
+#: of run() can proceed. The version comes from this repo's real images.lock
+#: (same source as conftest.py's study_dict fixture) rather than a hard-coded
+#: literal, so the two can't drift apart across a real release bumping it
+#: (HANDOFF.md: "fix the runner test fixture, or main goes red at the release
+#: commit") -- only the digest and repo_tag/commit are faked.
+_REAL_IMAGES_LOCK = load_images_lock()
+assert _REAL_IMAGES_LOCK is not None, "runner/v6run/images.lock is missing from this checkout"
+_DESCRIPTIVE_STATISTICS_VERSION = _REAL_IMAGES_LOCK.images["descriptive_statistics"]["version"]
 _FAKE_IMAGES_LOCK = ImagesLock(
     repo_tag="v9.9.9-test",
     commit="deadbeef",
-    images={"descriptive_statistics": {"version": "0.1.0", "digest": "sha256:" + "f" * 64}},
+    images={
+        "descriptive_statistics": {
+            "version": _DESCRIPTIVE_STATISTICS_VERSION,
+            "digest": "sha256:" + "f" * 64,
+        }
+    },
 )
 
 
@@ -247,11 +258,12 @@ def test_run_raises_runner_error_when_no_images_lock_and_no_image_override(study
 def test_run_raises_runner_error_on_an_images_lock_version_mismatch(study_dict, tmp_path):
     import yaml
 
-    study_dict["version"] = "9.9.9"  # _FAKE_IMAGES_LOCK only has 0.1.0
+    study_dict["version"] = "9.9.9"  # _FAKE_IMAGES_LOCK only has _DESCRIPTIVE_STATISTICS_VERSION
     path = tmp_path / "study.yaml"
     path.write_text(yaml.safe_dump(study_dict))
 
-    with pytest.raises(RunnerError, match="only knows 'descriptive_statistics' version '0.1.0'"):
+    expected = f"only knows 'descriptive_statistics' version '{_DESCRIPTIVE_STATISTICS_VERSION}'"
+    with pytest.raises(RunnerError, match=expected):
         run(str(path), out_dir=str(tmp_path / "out"))
 
 

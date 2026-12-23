@@ -4,6 +4,28 @@ All notable changes to `logistic_regression` are documented here. Versioning is
 per-image semver (AGENTS.md §11): a breaking change to params or output shape is a
 major bump.
 
+## 0.2.1 - 2026-12-23
+
+Bumps `v6core` to 0.1.1 to pick up two patient-privacy fixes found before this
+image's first real-collaboration run (HANDOFF.md fix 1).
+
+### Fixed
+- The `NON_NUMERIC` error raised when a predictor column fails numeric coercion,
+  and the `NON_NUMERIC`/`NON_BINARY` errors raised when deriving the outcome
+  column, no longer quote the offending cell or value(s) -- readable by the
+  requesting researcher in the subtask result. `NON_BINARY` now reports a
+  distinct-value count instead of the values themselves.
+- An unexpected node-side exception is now logged (server-side) with only the
+  exception type, function name and file/line -- not the full exception text and
+  traceback, which a node forwards to the vantage6 server unless
+  `share_algorithm_logs: false` is set.
+
+**Results change:** no.
+
+**Don't use 0.2.0 or earlier** -- a non-numeric predictor or outcome column can
+leak raw cell values through the error message, and an unexpected error writes
+its full text to the node's log.
+
 ## 0.2.0 - 2026-12-13
 
 Increment 2 of 2 (AGENTS.md §3.4): adds the ADMM path (`l1_penalty > 0`), absorbing

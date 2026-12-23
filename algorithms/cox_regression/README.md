@@ -80,6 +80,21 @@ a stale snapshot.
 
 ## Method
 
+All three phases clean the data the same way: `time_col`, `event_col` and every
+one of `predictor_cols` are required, and any row missing one of them is dropped,
+before that phase computes anything (`core._clean_cox_data`, AGENTS.md §3.3 --
+"the same row set is used in every phase of a run"). Earlier, each phase cleaned
+only the columns its own computation touched (phase 1 only `[time_col,
+event_col]`, phase 2 only `[event_col, *predictor_cols]`, phase 3 only `[time_col,
+*predictor_cols]`), the same as the legacy `coxph` -- so a row with a missing
+covariate could still count toward phase 1's row/event totals while silently
+vanishing from phase 2/3's sums, understating the standard errors and biasing the
+coefficients whenever a covariate had missing values (HANDOFF.md fix 2; "Results
+change: yes, but only for data with missing values"). One consequence: the
+`min_rows`/`min_events`/`min_events_per_parameter` floors below now count complete
+rows, so a node can fail a floor it used to pass, and a missing or non-numeric
+predictor now fails a node in phase 1 (not phase 2, as before).
+
 - Phase 1 (`get_local_event_times`): each node reports its usable row/event count
   (always truthful, for participation accounting) and its own unique event
   times/frequencies -- withheld entirely below `min_rows`/`min_events`/
@@ -94,13 +109,17 @@ a stale snapshot.
   Newton-Raphson derivative needs.
 - Phase 3 (`compute_local_iteration_round`, looped via `v6core.iteration.
   run_iteration`): each node computes, per unique event time, the exp-weighted
-  risk-set aggregates on standardized covariates. `central()` sums them, applies
-  `v6core.survival.apply_cox_risk_set_guard` once (central-only -- see "Privacy"
-  below), computes the partial-likelihood derivatives, and updates `beta` by
-  Newton-Raphson (pseudo-inverse fallback on a singular Hessian, matching the
-  legacy exactly -- unlike the GLM family, there's no rank check before solving,
-  so collinear predictors get a poorly-conditioned-but-not-fatal fit with a
-  warning, not `RANK_DEFICIENT`).
+  risk-set aggregates on standardized covariates. `event_col`/`event_representation`
+  are only needed here to agree with phase 1/2 on the usable row set -- this
+  phase's own computation never reads the event value itself (risk-set membership
+  and X are all it needs per time point; event status is captured via `freq` from
+  phase 1 and used centrally in `compute_derivatives`). `central()` sums the
+  per-node aggregates, applies `v6core.survival.apply_cox_risk_set_guard` once
+  (central-only -- see "Privacy" below), computes the partial-likelihood
+  derivatives, and updates `beta` by Newton-Raphson (pseudo-inverse fallback on a
+  singular Hessian, matching the legacy exactly -- unlike the GLM family, there's
+  no rank check before solving, so collinear predictors get a
+  poorly-conditioned-but-not-fatal fit with a warning, not `RANK_DEFICIENT`).
 - On a mid-iteration `restart_without` drop: `freq`/`mean`/`std`/`z_sum_std` are
   pooled-across-organizations quantities baked into *every* round's shared kwargs
   (unlike `poisson_regression`/`logistic_regression`'s IRLS, whose per-round sums
@@ -139,7 +158,11 @@ a stale snapshot.
   floors, fault isolation, and the condition-number warning on collinear
   predictors (not `RANK_DEFICIENT`, see "Method" above for why). Drives `core.py`'s
   pure functions directly (no vantage6 involvement) to keep this a true
-  `core.py`-only test.
+  `core.py`-only test. The `missing_values` profile (holes in a predictor, the
+  time column and the event column, at non-overlapping rows) is compared against
+  a complete-case pooled fit through `statsmodels.duration.hazard_regression.
+  PHReg(ties="breslow")`, not `lifelines.CoxPHFitter` -- Cox uses Breslow ties,
+  while lifelines defaults to Efron (HANDOFF.md fix 2).
 - `tests/test_entrypoints.py`: the same plus participation, quorum, the
   provenance guard, and a regression test for the mid-iteration-drop redo
   (same shape as `poisson_regression`/`logistic_regression`'s

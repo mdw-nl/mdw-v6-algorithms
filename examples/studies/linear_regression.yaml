@@ -7,7 +7,7 @@
 study_format: 1
 profile: dev
 algorithm: linear_regression
-version: 0.1.0
+version: 0.1.1
 image: localhost:5151/linear_regression:dev
 params:
   predictor_cols: [age, num_visits]

@@ -63,7 +63,8 @@ def test_unknown_algorithm_is_reported_not_raised(tmp_path, study_dict):
 def test_version_not_in_images_lock_is_reported_not_left_for_run_to_discover(tmp_path, study_dict):
     # A study whose params are otherwise perfectly valid must still fail validate
     # if `run` would refuse it later over an unreleased/mismatched version --
-    # `images.lock`'s real, committed `descriptive_statistics` entry is "0.1.0".
+    # "9.9.9" is never going to be the real, committed `descriptive_statistics`
+    # version in `images.lock` (see conftest.py's study_dict fixture).
     study_dict["version"] = "9.9.9"
     path = tmp_path / "study.yaml"
     path.write_text(yaml.safe_dump(study_dict))

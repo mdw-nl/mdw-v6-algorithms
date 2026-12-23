@@ -1,6 +1,6 @@
 [project]
 name = "logistic_regression"
-version = "0.2.0"
+version = "0.2.1"
 description = "Federated logistic regression (IRLS or ADMM), binomial family with a logit link"
 requires-python = ">=3.13,<3.14"
 dependencies = [

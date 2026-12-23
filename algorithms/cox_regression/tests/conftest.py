@@ -41,3 +41,8 @@ def empty_df() -> pd.DataFrame:
 @pytest.fixture
 def collinear_df() -> pd.DataFrame:
     return _load("collinear")
+
+
+@pytest.fixture
+def missing_values_df() -> pd.DataFrame:
+    return _load("missing_values")

@@ -212,16 +212,37 @@ def local_statistics(
 
 
 def _aggregate_ranged_counts(local_values: list[dict]) -> dict:
-    combined: dict = {}
+    """Sum each label's `{lower, upper}` range across nodes.
+
+    A node that doesn't report a label at all didn't necessarily see zero of it --
+    a below-`min_cell_count` occurrence is merged into that node's own `"<other>"`
+    bucket instead (`_compute_counts`), so the label could be hiding inside it. If
+    that node reports `"<other>"`, its upper bound is added to the label's upper
+    (never the lower, since the true contribution could be anywhere from 0 to the
+    entire suppressed bucket) -- otherwise a label reported exactly by one node
+    while every other node's occurrences of it hid in their own `"<other>"` looked
+    exact (`{"lower": 20, "upper": 20}`) when the true total was meaningfully
+    higher (HANDOFF.md fix 3). This reveals nothing new: it only widens an existing
+    range, never narrows one or turns an exact count into a range for a label no
+    other node could possibly be hiding.
+    """
+    labels: list[str] = []
     for value in local_values:
-        for label, bounds in value.items():
-            if label in combined:
-                combined[label] = {
-                    "lower": combined[label]["lower"] + bounds["lower"],
-                    "upper": combined[label]["upper"] + bounds["upper"],
-                }
-            else:
-                combined[label] = dict(bounds)
+        for label in value:
+            if label not in labels:
+                labels.append(label)
+
+    combined: dict = {}
+    for label in labels:
+        lower = 0
+        upper = 0
+        for value in local_values:
+            if label in value:
+                lower += value[label]["lower"]
+                upper += value[label]["upper"]
+            elif label != "<other>" and "<other>" in value:
+                upper += value["<other>"]["upper"]
+        combined[label] = {"lower": lower, "upper": upper}
     return combined
 
 
@@ -254,9 +275,31 @@ def _aggregate_std(local_values: list[dict]) -> float | None:
 
 def _aggregate_suppressed_count(local_values: list[dict]) -> dict:
     usable = [v["value"] for v in local_values if v.get("value") is not None]
-    if not usable:
-        return {"value": None, "suppressed": True}
-    return {"value": sum(usable)}
+    suppressed_organizations = len(local_values) - len(usable)
+    result = {"value": None, "suppressed": True} if not usable else {"value": sum(usable)}
+    # Reported whenever at least one qualifying node's count was suppressed (below
+    # min_cell_count), even when enough others weren't to still release a value --
+    # otherwise e.g. "nans" silently summed only the unsuppressed sites with no
+    # sign that a below-threshold site's count never made it in (HANDOFF.md fix 3).
+    if suppressed_organizations:
+        result["suppressed_organizations"] = suppressed_organizations
+    return result
+
+
+# `mean`/`std`/`minmax` report a per-node dict even when suppressed (its fields
+# null, AGENTS.md §9.2's suppressed-count shape doesn't apply to them) -- so a
+# suppressed node still clears the `statistic in r["columns"][column]` check in
+# `aggregate_statistics` and was invisible to the "missing or suppressed" warning
+# below, unlike `nrows`/`nans`/`outliers`, which get their own `suppressed_
+# organizations` field (`_aggregate_suppressed_count`) precisely because they
+# don't go through this warning (HANDOFF.md fix 3: "mean/std silently skip a
+# suppressed site").
+_SUPPRESSIBLE_VALUE_FIELD = {"mean": "sum", "std": "n", "minmax": "min"}
+
+
+def _is_value_suppressed(statistic: str, value: dict) -> bool:
+    field = _SUPPRESSIBLE_VALUE_FIELD.get(statistic)
+    return field is not None and value.get(field) is None
 
 
 _AGGREGATORS = {
@@ -294,6 +337,7 @@ def aggregate_statistics(
                 if column in r["columns"] and statistic in r["columns"][column]
             ]
             missing = len(local_results) - len(values)
+            missing += sum(1 for v in values if _is_value_suppressed(statistic, v))
             if missing:
                 warnings.append(
                     f"Column '{column}' statistic '{statistic}' was missing or "

@@ -256,7 +256,7 @@ wheels = [
 
 [[package]]
 name = "cox-regression"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "algorithms/cox_regression" }
 dependencies = [
     { name = "numpy" },
@@ -358,7 +358,7 @@ wheels = [
 
 [[package]]
 name = "descriptive-statistics"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "algorithms/descriptive_statistics" }
 dependencies = [
     { name = "numpy" },
@@ -654,7 +654,7 @@ wheels = [
 
 [[package]]
 name = "kaplan-meier"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "algorithms/kaplan_meier" }
 dependencies = [
     { name = "numpy" },
@@ -738,7 +738,7 @@ wheels = [
 
 [[package]]
 name = "linear-regression"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "algorithms/linear_regression" }
 dependencies = [
     { name = "numpy" },
@@ -761,7 +761,7 @@ requires-dist = [
 
 [[package]]
 name = "logistic-regression"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "algorithms/logistic_regression" }
 dependencies = [
     { name = "numpy" },
@@ -1130,7 +1130,7 @@ wheels = [
 
 [[package]]
 name = "poisson-regression"
-version = "0.1.1"
+version = "0.1.2"
 source = { editable = "algorithms/poisson_regression" }
 dependencies = [
     { name = "numpy" },
@@ -1701,7 +1701,7 @@ wheels = [
 
 [[package]]
 name = "v6core"
-version = "0.1.0"
+version = "0.1.1"
 source = { editable = "packages/v6core" }
 dependencies = [
     { name = "numpy" },

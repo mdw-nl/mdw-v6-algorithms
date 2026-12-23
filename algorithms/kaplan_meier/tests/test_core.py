@@ -130,6 +130,16 @@ def test_fault_isolation_non_numeric_time_col_fails_the_whole_node(broken_df):
     assert exc_info.value.code == "NON_NUMERIC"
 
 
+def test_fault_isolation_non_numeric_time_col_error_does_not_echo_the_offending_value():
+    # HANDOFF.md fix 1a: the researcher could read pandas' own coercion error, which
+    # names the cell, in the subtask result.
+    sentinel = "J. Jansen 12-03-1961"
+    df = pd.DataFrame({TIME_COL: [1.0, 2.0, sentinel], EVENT_COL: [1, 0, 1]})
+    with pytest.raises(AlgorithmError) as exc_info:
+        core.local_time_range(df, TIME_COL, EVENT_COL, None, None, 0, 0, 30)
+    assert sentinel not in exc_info.value.message
+
+
 def test_fault_isolation_empty_after_filter_raises_whole_node_error(healthy_df):
     with pytest.raises(AlgorithmError) as exc_info:
         core.local_time_range(healthy_df, TIME_COL, EVENT_COL, None, {TIME_COL: {"gte": 1_000_000}}, 0, 0, 30)

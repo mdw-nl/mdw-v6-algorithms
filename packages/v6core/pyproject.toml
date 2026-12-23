@@ -1,6 +1,6 @@
 [project]
 name = "v6core"
-version = "0.1.0"
+version = "0.1.1"
 description = "Shared building blocks for MDW's standard vantage6 algorithms"
 requires-python = ">=3.13,<3.14"
 dependencies = [

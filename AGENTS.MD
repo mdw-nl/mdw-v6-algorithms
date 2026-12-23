@@ -214,6 +214,8 @@ generating matching datasets. See the datavalgen repo for how to use it.
   - `few_events`: below `min_events`, for survival and binary outcomes
   - `collinear`: two perfectly collinear covariates, for the rank checks
   - `separation`: a covariate that perfectly predicts a binary outcome
+  - `missing_values`: holes in a predictor, a time column and an event column, at
+    non-overlapping rows, for the "same row set in every phase" checks (§3.3)
 - Schemas need columns for every model family: continuous, binary, count + exposure,
   time-to-event + event indicator, and categorical.
 - Unit tests, the federated-equals-pooled tests and the dev network all use these same
@@ -559,7 +561,17 @@ Each user-facing function has its own params model in `params.py`. That model is
   inside JSON** (the legacy `"model": results.to_json()`).
 - No rounding inside algorithms. The runner formats numbers for display.
 - Counts that may be suppressed always have the same shape: `{"value": 42}` or
-  `{"value": null, "suppressed": true}`.
+  `{"value": null, "suppressed": true}`. When one or more qualifying organizations
+  contributed to this count but were themselves suppressed (below
+  `min_cell_count`), add `"suppressed_organizations": <n>` next to `value` --
+  omitted when every qualifying organization contributed (HANDOFF.md fix 3: a
+  count that silently dropped a suppressed site's contribution looked exact with
+  no warning). Ranged counts (`{"lower": ..., "upper": ...}`, e.g.
+  `descriptive_statistics`' `counts`/`binned_counts`) have the same hidden-site
+  problem in the other direction: a node that doesn't report a label at all may
+  still be hiding it below its own `min_cell_count`, merged into that node's
+  `"<other>"` -- widen the label's `upper` (never `lower`) by that node's
+  `"<other>"` upper bound instead of silently treating "not reported" as zero.
 
 ### 9.3 Shared result shapes
 Every regression model (linear, logistic, Poisson, Cox, ...) returns the same structure,
@@ -926,6 +938,16 @@ Legacy algorithms: `average`, `fed_statistics`, `linear_regression`,
     (envelope, fan-out, participation, standard names, result shape). The federated
     results must match the legacy `coxph` output on the same data. Add that as a
     regression test.
+  - **Deliberate exception to "port unchanged":** `coxph` cleaned each phase's rows
+    against only the columns that phase's own computation touched (phase 1 only
+    `[time_col, event_col]`, phase 2 only `[event_col, *predictor_cols]`, phase 3
+    only `[time_col, *predictor_cols]`), so a row missing a covariate could count
+    toward phase 1's row/event totals while silently dropping out of phase 2/3's
+    sums -- understating standard errors and biasing coefficients with missing
+    covariates, and breaking §3.3's "the same row set is used in every phase of a
+    run". Fixed in `cox_regression` with one shared row-cleaning helper
+    (HANDOFF.md fix 2); earlier results from the legacy `coxph` on data with
+    missing covariates may have the same problem.
   - The provenance guard uses the private `client._access_token`. Isolate it in
     `v6core.provenance`.
 - `linear_regression`: X'X/X'y have no node-level rows-per-parameter floor.

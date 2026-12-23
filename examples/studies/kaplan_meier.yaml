@@ -7,7 +7,7 @@
 study_format: 1
 profile: dev
 algorithm: kaplan_meier
-version: 0.1.0
+version: 0.1.1
 image: localhost:5151/kaplan_meier:dev
 params:
   time_col: time_to_event

@@ -198,10 +198,10 @@ def test_provenance_guard_get_local_event_times_cannot_be_called_directly_on_a_r
         time_col=TIME_COL,
         event_col=EVENT_COL,
         event_representation=None,
+        predictor_cols=PREDICTOR_COLS,
         filters=None,
         min_rows=0,
         min_events=0,
-        n_params=1,
         min_events_per_parameter=0,
     )
     assert envelope["status"] == "error"
@@ -216,6 +216,7 @@ def test_provenance_guard_compute_local_summed_z_cannot_be_called_directly_on_a_
     envelope = algorithm.compute_local_summed_z(
         mock_data=[healthy_df],
         mock_client=_FakeTokenClient(),
+        time_col=TIME_COL,
         event_col=EVENT_COL,
         event_representation=None,
         predictor_cols=PREDICTOR_COLS,
@@ -236,6 +237,8 @@ def test_provenance_guard_compute_local_iteration_round_cannot_be_called_directl
         mock_data=[healthy_df],
         mock_client=_FakeTokenClient(),
         time_col=TIME_COL,
+        event_col=EVENT_COL,
+        event_representation=None,
         predictor_cols=PREDICTOR_COLS,
         filters=None,
         beta=[0.0],

@@ -62,10 +62,17 @@ for every other statistic on that column.
 }
 ```
 
-`counts`/`binned_counts` entries are always `{"lower": n, "upper": n}` (equal when the
-count clears `min_cell_count`, otherwise `{"lower": 0, "upper": min_cell_count}`).
-`nrows`/`nans`/`outliers` use the standard `{"value": n}` / `{"value": null,
-"suppressed": true}` shape (AGENTS.md §9.2).
+`counts`/`binned_counts` entries are always `{"lower": n, "upper": n}` when every
+reporting node either had the label above `min_cell_count` or didn't see it at all. If
+a node that didn't report a label reports `"<other>"` instead, its upper bound is added
+to the label's `upper` -- the label could be hiding below that node's own
+`min_cell_count` (HANDOFF.md fix 3: a label reported exactly by one node, while two
+smaller sites' occurrences of it hid in their own `"<other>"`, used to look exact --
+`{"lower": 20, "upper": 20}` for a true total of 28 -- instead of `{"lower": 20,
+"upper": 30}`). `nrows`/`nans`/`outliers` use the standard `{"value": n}` / `{"value":
+null, "suppressed": true}` shape (AGENTS.md §9.2), plus `"suppressed_organizations": n`
+next to `value` whenever at least one qualifying node's count was itself suppressed
+(omitted when none were).
 
 ## Privacy (AGENTS.md §8)
 
@@ -86,6 +93,12 @@ count clears `min_cell_count`, otherwise `{"lower": 0, "upper": min_cell_count}`
   `deterministic_pick` provide a data-derived alternative, but it isn't wired into this
   image yet — only primary (per-category) threshold suppression and rare-category
   merging are implemented.
+- **A suppressed site for `mean`/`std`/`minmax` is counted in the "missing or
+  suppressed on N node(s)" warning**, not silently excluded with no sign anything was
+  left out (HANDOFF.md fix 3). Deliberately **not** extended to `nans`/`outliers`
+  (those get `suppressed_organizations` instead, see above): zero missing values or
+  zero outliers is itself "suppressed" below `min_cell_count`, so nearly every clean
+  study would otherwise come back `partial`.
 
 ## Testing
 

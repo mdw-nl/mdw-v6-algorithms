@@ -140,6 +140,22 @@ for *why* each organization was included or excluded before trusting a result �
 common reasons are a missing column, too few rows/events to meet the agreed privacy
 floor, or no node running for that organization at all.
 
+## Running from Python
+
+Prefer a plain Python script to the CLI command above? `scripts/` has one
+independently-executable `.py` file per algorithm — edit its top-of-file
+constants (profile, version, organizations, parameters), then just run it:
+
+```bash
+uv run python scripts/logistic_regression.py
+```
+
+It validates and runs the exact same way `v6run run` does (same params model,
+same output files), just without a separate study.yaml file. Credentials and
+keys are set up exactly once via `v6run init`, the same as above — see
+**Security** below; nothing new to configure for this folder. See
+[`scripts/README.md`](scripts/README.md) for the full explanation.
+
 ## Security: passwords, keys and 2FA
 
 Read this section before pointing `v6run` at anything other than the local dev
@@ -297,6 +313,7 @@ Repository layout:
 packages/v6core/     # shared building blocks every algorithm is built on
 algorithms/<name>/   # one image per analysis: core.py (pure) + entrypoints.py (vantage6 shell)
 runner/              # v6run: the CLI/Python API researchers use to run a study
+scripts/             # one plain Python script per algorithm -- an alternative to the CLI
 dev-network/         # local vantage6 network for testing images end to end
 datavalgen/          # synthetic test-data schemas and generated profiles
 examples/studies/    # example study files, all runnable against the dev network

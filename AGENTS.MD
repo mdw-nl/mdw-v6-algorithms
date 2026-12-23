@@ -84,6 +84,8 @@ stop and say so. Do not quietly break the rule.
 │       ├── README.md             # Params, outputs, method, privacy behaviour
 │       └── CHANGELOG.md
 ├── runner/                       # `v6run` CLI + Python API for researchers (§9)
+├── scripts/                      # One plain Python script per algorithm (§9.4) -- an
+│                                  # alternative to the CLI, built on the same Python API
 ├── release/                      # release.yml's own tooling: builds/pushes release
 │   │                             # images and writes runner/v6run/images.lock (§11.1)
 │   └── tests/
@@ -593,7 +595,12 @@ Researchers use one of these two:
 
 1. **`v6run` CLI** (the main route): `v6run validate study.yaml`,
    `v6run run study.yaml --out results/`, `v6run list`.
-2. **Python API**: `from v6run import run` for notebooks.
+2. **Python API**: `from v6run import run, validate`, for notebooks and for
+   `scripts/` (one plain, top-of-file-constants `.py` file per algorithm — the
+   root README's "Running from Python"). `validate`/`run`/`load_study` accept
+   either a study file path or an already-loaded `dict` of the same shape
+   (`study.py::load_study`) — `scripts/*.py` holds its study as plain Python
+   constants and passes the dict straight in, with no YAML file at all.
 
 Both validate against the same params model **before** a task is created.
 
@@ -650,6 +657,10 @@ params:
 output: results/logreg
 ```
 
+- This exact shape also works as a plain Python `dict` passed straight to
+  `validate()`/`run()` (§9.4) — same fields, same `extra="forbid"` guarantee,
+  just never written to a YAML file. `scripts/*.py` is this form, one file per
+  algorithm, with the dict built from top-of-file constants.
 - `collaboration` and `initiating_org` live in the profile; a study file may still set
   either as an explicit override, for a profile reused across more than one
   collaboration.

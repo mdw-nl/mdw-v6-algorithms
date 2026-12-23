@@ -10,6 +10,10 @@ def test_load_study_parses_valid_file(study_file):
     assert study.organizations == ["alpha", "beta"]
 
 
+def test_load_study_parses_a_dict_the_same_as_the_equivalent_file(study_file, study_dict):
+    assert load_study(study_dict) == load_study(study_file)
+
+
 def test_study_format_defaults_to_1_when_omitted(study_dict):
     assert "study_format" not in study_dict
     study = Study.model_validate(study_dict)

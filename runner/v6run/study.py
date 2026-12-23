@@ -93,10 +93,18 @@ class Study(BaseModel):
         return {**self.params, "organizations": self.organizations}
 
 
-def load_study(study_path: str | Path) -> Study:
-    """Load and validate a study file. Raises `pydantic.ValidationError` on a bad shape."""
-    path = Path(study_path)
-    raw = yaml.safe_load(path.read_text())
-    if not isinstance(raw, dict):
-        raise ValueError(f"Study file '{path}' must contain a YAML mapping at the top level")
+def load_study(study_source: str | Path | dict) -> Study:
+    """Load and validate a study, from a YAML file path or an already-loaded dict.
+
+    The dict form is what `scripts/*.py` (AGENTS.md §9.4) passes directly -- a study
+    held as Python constants, with no YAML round-trip. Raises `pydantic.ValidationError`
+    on a bad shape either way.
+    """
+    if isinstance(study_source, dict):
+        raw = study_source
+    else:
+        path = Path(study_source)
+        raw = yaml.safe_load(path.read_text())
+        if not isinstance(raw, dict):
+            raise ValueError(f"Study file '{path}' must contain a YAML mapping at the top level")
     return Study.model_validate(raw)

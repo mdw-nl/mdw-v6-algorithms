@@ -22,6 +22,30 @@ if result.ok:
     print(run_result.envelope["status"])
 ```
 
+`validate()`/`run()` also accept a study as an already-loaded `dict` (same shape as
+the YAML file, same `extra="forbid"` guarantee against a stray credential key) --
+no file needed at all:
+
+```python
+from v6run import run, validate
+
+study = {
+    "profile": "myproject",
+    "algorithm": "logistic_regression",
+    "version": "1.2.0",
+    "params": {"predictor_cols": ["age", "bmi"], "outcome_col": "vital_status"},
+    "output": "results/logreg",
+}
+
+result = validate(study)
+if result.ok:
+    run_result = run(study, out_dir="results/logreg")
+```
+
+This is what `scripts/*.py` (top-level `scripts/` folder, one file per algorithm --
+see its own README) uses: the study lives as plain Python constants in the script
+itself, instead of a separate YAML file.
+
 Calling `run()` more than once in one process (e.g. a notebook) for a *different*
 profile/organization each time is fine, with one caveat: `vantage6.common.encryption.
 RSACryptor` is a process-wide singleton upstream that silently ignores constructor

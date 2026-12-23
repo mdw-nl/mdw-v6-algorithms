@@ -10,6 +10,23 @@ def test_valid_study_validates_cleanly(study_file):
     assert result.study is not None
 
 
+def test_valid_study_dict_validates_cleanly(study_dict):
+    # scripts/*.py (AGENTS.md §9.4) pass a dict directly, with no YAML file at all.
+    result = validate(study_dict)
+    assert result.ok
+    assert result.problems == []
+    assert result.study is not None
+
+
+def test_invalid_params_in_a_dict_are_all_reported(study_dict):
+    study_dict["params"] = {"statistics": {"age": {"stats": ["not_a_real_statistic"]}}, "min_rows": -5}
+
+    result = validate(study_dict)
+
+    assert not result.ok
+    assert len(result.problems) >= 1
+
+
 def test_invalid_params_are_all_reported(tmp_path, study_dict):
     study_dict["params"] = {"statistics": {"age": {"stats": ["not_a_real_statistic"]}}, "min_rows": -5}
     path = tmp_path / "study.yaml"

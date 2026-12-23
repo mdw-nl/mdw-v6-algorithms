@@ -17,8 +17,11 @@ class ValidationResult:
     study: Study | None = None
 
 
-def validate(study_path: str) -> ValidationResult:
-    """Validate a study file's shape and its `params` against the algorithm's model.
+def validate(study_source: str | dict) -> ValidationResult:
+    """Validate a study's shape and its `params` against the algorithm's model.
+
+    `study_source` is either a path to a study YAML file, or an already-loaded dict
+    of the same shape (what `scripts/*.py` passes directly, AGENTS.md §9.4/§9.5).
 
     Never raises for an invalid study -- every problem is collected into
     `ValidationResult.problems` (AGENTS.md §7.4: report every problem at once).
@@ -26,7 +29,7 @@ def validate(study_path: str) -> ValidationResult:
     problems: list[str] = []
 
     try:
-        study = load_study(study_path)
+        study = load_study(study_source)
     except ValidationError as exc:
         for error in exc.errors():
             loc = ".".join(str(p) for p in error["loc"]) or "(study file)"

@@ -210,6 +210,18 @@ def test_run_end_to_end_against_a_fake_server(study_file, tmp_path):
     }
 
 
+def test_run_accepts_a_study_dict_with_no_yaml_file_at_all(study_dict, tmp_path):
+    # scripts/*.py (AGENTS.md §9.4) build this dict as plain Python constants and pass
+    # it straight to run() -- no YAML round-trip, so the dict itself must work.
+    out_dir = tmp_path / "out"
+    with patch("v6run.runstudy.Client", _FakeVantage6Client) as fake_cls:
+        result = run(study_dict, out_dir=str(out_dir))
+
+    assert result.envelope["status"] == "ok"
+    client = fake_cls.instances[-1]
+    assert client.task.created_with["description"] == "v6run study (dev / descriptive_statistics)"
+
+
 def test_run_uses_an_explicit_image_override_with_a_warning(study_dict, tmp_path, capsys):
     import yaml
 

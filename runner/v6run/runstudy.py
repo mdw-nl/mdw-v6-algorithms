@@ -238,19 +238,22 @@ def _prompt_mfa_code() -> str:
 
 
 def run(
-    study_path: str,
+    study_source: str | dict,
     out_dir: str | None = None,
     wait_timeout_s: float = DEFAULT_WAIT_TIMEOUT_S,
     mfa_code: str | None = None,
 ) -> RunResult:
-    """Validate, then run `study_path` against its profile's server; write results.
+    """Validate, then run `study_source` against its profile's server; write results.
+
+    `study_source` is either a path to a study YAML file, or an already-loaded dict of
+    the same shape (what `scripts/*.py` passes directly, AGENTS.md §9.4/§9.5).
 
     Raises `RunnerError` for anything that should stop the run cleanly (invalid study,
     unknown organization, a task that never finishes). Never silently hangs: the wait
     for task completion is bounded by `wait_timeout_s`, independent of any
     algorithm-internal `timeout_s` the request itself carries.
     """
-    validation = validate(study_path)
+    validation = validate(study_source)
     if not validation.ok or validation.study is None:
         raise RunnerError("Invalid study file:\n" + "\n".join(f"  - {p}" for p in validation.problems))
     study = validation.study
@@ -312,7 +315,7 @@ def run(
         collaboration=collaboration_id,
         organizations=[initiating_org_id],
         name=f"{study.algorithm} ({study.version})",
-        description=f"v6run study: {study_path}",
+        description=f"v6run study ({study.profile} / {study.algorithm})",
         image=image,
         input_=build_task_input("central", kwargs),
         databases=[{"label": profile.database_label}],

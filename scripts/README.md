@@ -114,8 +114,8 @@ you update the repository. Two rules:
 Open your copy. You only change the part with names in capitals:
 
 ```python
-VERSION = "0.2.0"                 # leave this as it is
-ORGANIZATIONS = ["my_hospital"]   # None = every organization
+VERSION = "0.2.0"  # leave this as it is
+ORGANIZATIONS = ["my_hospital"]  # None = every organization
 
 STATISTICS = {
     "age": {"stats": ["mean", "std", "nrows", "nans"]},

@@ -835,10 +835,13 @@ images. Compute this in one script (`make affected`), used by both `ci.yml` and
 - Optional hardening, when the registry supports it: vulnerability scan (fails on
   critical issues), SBOM, and image signing.
 
-**After a release** (manual):
-1. Tell node admins the new image name + digest if their `allowed_algorithms` lists
-   digests.
-2. Update the version in `examples/studies/` for that image.
+**After a release:**
+- `release.yml`'s `sync-versions` step already updates every `scripts/run_*.py`'s
+  `VERSION`, every `examples/studies/*.yaml`'s `version:`, and (a final release
+  only) the README's install command, in the same commit as `images.lock` -- never
+  do that by hand.
+- **Manual:** tell node admins the new image name + digest if their
+  `allowed_algorithms` lists digests.
 
 ---
 

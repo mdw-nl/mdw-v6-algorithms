@@ -3,6 +3,28 @@
 All notable changes to `kaplan_meier` are documented here. Versioning is per-image
 semver (AGENTS.md §11): a breaking change to params or output shape is a major bump.
 
+## 0.1.1 - 2026-12-23
+
+Bumps `v6core` to 0.1.1 to pick up two patient-privacy fixes found before this
+image's first real-collaboration run (HANDOFF.md fix 1).
+
+### Fixed
+- The `NON_NUMERIC` error raised when `time_col` fails numeric coercion, and the
+  `NON_NUMERIC`/`NON_BINARY` errors raised when deriving `event_col`, no longer
+  quote the offending cell or value(s) -- readable by the requesting researcher
+  in the subtask result. `NON_BINARY` now reports a distinct-value count instead
+  of the values themselves.
+- An unexpected node-side exception is now logged (server-side) with only the
+  exception type, function name and file/line -- not the full exception text and
+  traceback, which a node forwards to the vantage6 server unless
+  `share_algorithm_logs: false` is set.
+
+**Results change:** no.
+
+**Don't use 0.1.0** -- a non-numeric `time_col` or `event_col` can leak raw cell
+values through the error message, and an unexpected error writes its full text
+to the node's log.
+
 ## 0.1.0 - 2026-12-13
 
 Initial release, porting the legacy `kaplan_meier` onto `v6core` -- the first

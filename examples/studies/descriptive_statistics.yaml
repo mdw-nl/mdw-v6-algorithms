@@ -7,7 +7,7 @@
 study_format: 1
 profile: dev
 algorithm: descriptive_statistics
-version: 0.1.0
+version: 0.2.0
 image: localhost:5151/descriptive_statistics:dev
 params:
   statistics:

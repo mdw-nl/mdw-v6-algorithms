@@ -24,7 +24,7 @@ from v6core.participation import ParticipationError, min_rows_per_parameter_floo
 from v6core.privacy import PrivacyParamError, resolve_threshold
 
 ALGORITHM_NAME = "linear_regression"
-ALGORITHM_VERSION = "0.1.0"
+ALGORITHM_VERSION = "0.1.1"
 
 
 def _v6core_version() -> str:

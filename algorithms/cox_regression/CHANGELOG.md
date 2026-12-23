@@ -4,6 +4,40 @@ All notable changes to `cox_regression` are documented here. Versioning is
 per-image semver (AGENTS.md §11): a breaking change to params or output shape is a
 major bump.
 
+## 0.1.1 - 2026-12-23
+
+Bumps `v6core` to 0.1.1. Two bugs found before this image's first
+real-collaboration run (HANDOFF.md fixes 1 and 2).
+
+### Fixed
+- **Phases 1-3 now agree on the same usable row set** (`core._clean_cox_data`,
+  mirroring `logistic_regression._clean_data`). Previously, phase 1
+  (`get_local_event_times`) cleaned only `[time_col, event_col]`, phase 2
+  (`compute_local_summed_z`) only `[event_col, *predictor_cols]`, and phase 3
+  (`compute_local_iteration_round`) only `[time_col, *predictor_cols]` -- the
+  same split the legacy `coxph` used. A row missing a covariate could count
+  toward phase 1's row/event totals while silently vanishing from phase 2/3's
+  sums. With 30% of one covariate missing, standard errors came out ~16% too
+  small and coefficients were off, with status staying `"ok"` and no warning.
+  One consequence: the `min_rows`/`min_events`/`min_events_per_parameter` floors
+  now count complete rows, so a node can fail a floor it used to pass, and a
+  missing/non-numeric predictor now fails a node in phase 1 instead of phase 2.
+  See the README's "Method" section and AGENTS.md §14 for detail.
+- The `NON_NUMERIC` error raised when `time_col` or a predictor fails numeric
+  coercion no longer quotes the offending cell -- readable by the requesting
+  researcher in the subtask result.
+- An unexpected node-side exception is now logged (server-side) with only the
+  exception type, function name and file/line -- not the full exception text and
+  traceback, which a node forwards to the vantage6 server unless
+  `share_algorithm_logs: false` is set.
+
+**Results change:** yes, but only for data with missing values in `time_col`,
+`event_col` or a predictor column. Unaffected otherwise.
+
+**Don't use 0.1.0** -- with missing covariate values, standard errors are too
+small and coefficients are biased, with no warning. It can also leak a raw cell
+value through the `NON_NUMERIC` error message.
+
 ## 0.1.0 - 2026-12-13
 
 Initial release, porting the legacy `coxph` onto `v6core` -- the last item on

@@ -12,7 +12,7 @@
 study_format: 1
 profile: dev
 algorithm: logistic_regression
-version: 0.2.0
+version: 0.2.1
 image: localhost:5151/logistic_regression:dev
 params:
   predictor_cols: [age]

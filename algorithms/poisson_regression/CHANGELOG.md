@@ -50,3 +50,24 @@ through the new `v6core.iteration`).
   over the pre-drop row set while the fitted deviance reflected only the survivors.
   `fixed_sums_total` is now recomputed over `iteration_result.organizations` whenever a
   drop occurs.
+
+## 0.1.2 - 2026-12-23
+
+Bumps `v6core` to 0.1.1 to pick up two patient-privacy fixes found before this
+image's first real-collaboration run (HANDOFF.md fix 1).
+
+### Fixed
+- The `NON_NUMERIC` error raised when a column fails numeric coercion no longer
+  includes pandas' own exception text, which quotes the offending cell (e.g. a
+  name or a date) and was readable by the requesting researcher in the subtask
+  result.
+- An unexpected node-side exception is now logged (server-side) with only the
+  exception type, function name and file/line -- not the full exception text and
+  traceback, which a node forwards to the vantage6 server unless
+  `share_algorithm_logs: false` is set.
+
+**Results change:** no.
+
+**Don't use 0.1.1 or earlier** -- a numeric column containing non-numeric data can
+leak that cell's raw value through the `NON_NUMERIC` error message, and an
+unexpected error writes its full text to the node's log.

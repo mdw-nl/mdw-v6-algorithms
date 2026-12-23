@@ -1,6 +1,6 @@
 [project]
 name = "poisson_regression"
-version = "0.1.1"
+version = "0.1.2"
 description = "Federated Poisson regression (IRLS) over arbitrary numeric columns, with an optional exposure offset"
 requires-python = ">=3.13,<3.14"
 dependencies = [

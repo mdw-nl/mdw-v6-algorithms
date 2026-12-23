@@ -21,7 +21,7 @@ from v6core.params import ParamsError, parse_params
 from v6core.privacy import PrivacyParamError
 
 ALGORITHM_NAME = "descriptive_statistics"
-ALGORITHM_VERSION = "0.1.0"
+ALGORITHM_VERSION = "0.2.0"
 
 
 def _v6core_version() -> str:

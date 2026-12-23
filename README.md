@@ -1,30 +1,80 @@
 # mdw-v6-algorithms
 
-Standard, federated analyses for vantage6, built once and reused across projects.
-One image version works for every project without being rebuilt or edited —
-project-specific detail (column names, outcome coding, privacy thresholds) is a
-request parameter, never code or node config.
+Ready-made statistical analyses for [vantage6](https://vantage6.ai). You run them from
+your own computer with one command, `v6run`. The data stays at each organization.
 
-- **descriptive_statistics** — counts, binned counts, min/max, mean, standard
-  deviation, row/NaN counts, outlier counts. [README](algorithms/descriptive_statistics/README.md)
-- **linear_regression** — ordinary least squares (gaussian family). [README](algorithms/linear_regression/README.md)
-- **logistic_regression** — binomial family, IRLS or L1-penalized ADMM. [README](algorithms/logistic_regression/README.md)
-- **poisson_regression** — log-linear count/rate regression (IRLS), optional exposure offset. [README](algorithms/poisson_regression/README.md)
-- **kaplan_meier** — binned survival curve with Greenwood confidence intervals. [README](algorithms/kaplan_meier/README.md)
-- **cox_regression** — Cox proportional hazards (Newton-Raphson on the partial likelihood). [README](algorithms/cox_regression/README.md)
+You don't have to change any code. Column names, how an outcome is coded and privacy
+limits all go in a small text file, the **study file**.
 
-Each algorithm's own README documents its parameters and privacy behaviour in full.
-This file covers everything else a researcher needs: installing the runner, setting
-up a connection, and running a study.
+| Algorithm | Use it for |
+|---|---|
+| [`descriptive_statistics`](#descriptive_statistics) | Counts, means, spread and missing values per column |
+| [`linear_regression`](#linear_regression) | A continuous outcome, such as blood pressure |
+| [`logistic_regression`](#logistic_regression) | A yes/no outcome, such as readmitted or not |
+| [`poisson_regression`](#poisson_regression) | A count or rate, such as visits per year |
+| [`kaplan_meier`](#kaplan_meier) | A survival curve |
+| [`cox_regression`](#cox_regression) | Which factors relate to survival time |
 
-This repo intentionally has **no UI and no algorithm store** — `v6run` (below) is the
-only supported way to run one of these analyses.
+**On this page**
+
+1. [How it works](#how-it-works)
+2. [Before you start](#before-you-start)
+3. [Install](#install)
+4. [Connect to your server: `v6run init`](#connect-to-your-server-v6run-init)
+5. [Security: passwords, keys and 2FA](#security-passwords-keys-and-2fa)
+6. [Running a study](#running-a-study)
+7. [Reading the results](#reading-the-results)
+8. [Algorithm settings](#algorithm-settings)
+9. [Running from Python](#running-from-python)
+10. [Troubleshooting](#troubleshooting)
+11. [Versions and reproducibility](#versions-and-reproducibility)
+12. [For node admins](#for-node-admins)
+13. [For developers](#for-developers)
+
+## How it works
+
+```
+your computer (v6run)  -->  vantage6 server  -->  a node at each organization
+                                                  (runs the algorithm on its own data)
+```
+
+1. `v6run` logs in to the server as you and sends your study.
+2. Each organization's **node** runs the algorithm on its own data and returns only
+   summary numbers.
+3. The algorithm combines those numbers, and `v6run` saves the result on your computer.
+
+You are only connecting to an existing network. `v6run` doesn't create or change a node.
+
+You work with two files:
+
+| File | What it says | How often you make it |
+|---|---|---|
+| **Profile** | *How to connect*: server, collaboration, username, key location | Once, with `v6run init` |
+| **Study file** | *What to calculate*: algorithm, columns, settings | One for each study |
+
+Neither of them contains your password.
+
+## Before you start
+
+Collect these first. If your organization runs its own node, its config file (often in
+`~/.config/vantage6/node/`) contains several of them.
+
+| You need | Where to find it |
+|---|---|
+| Server address, port and API path | Your project lead, or `server_url`, `port` and `api_path` in the node config |
+| Your vantage6 username and password | Your own account, the one you use for the vantage6 website |
+| Collaboration name and your organization's name | The vantage6 website, spelled exactly the same |
+| Database label | Agreed in your project, or `label` under `databases` in the node config |
+| Your organization's **existing** private key, if the collaboration is encrypted | Your node admin, or `private_key` under `encryption` in the node config |
+
+Also ask the node admins whether they have
+[approved the images](#for-node-admins) of the version you're going to use.
 
 ## Install
 
-You need **`uv`** (not `pip` — neither `v6core` nor `v6run`, the two packages behind
-the runner, are published to PyPI; `uv tool install` can resolve them straight out of
-a git install, which `pip` can't):
+You need `git` and [`uv`](https://docs.astral.sh/uv/). You don't need Docker.
+
+**1. Install `uv`**
 
 ```bash
 # macOS / Linux
@@ -36,265 +86,667 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-Then install `v6run`, pinned to a release tag (never a branch, for a real study —
-see **Versions and reproducibility** below):
+Open a new terminal afterwards.
+
+**2. Install `v6run`**
 
 ```bash
-uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v1.0.0#subdirectory=runner"
+uv tool install "git+https://github.com/mdw-nl/mdw-v6-algorithms@v1.1.0#subdirectory=runner"
 ```
 
-This also needs `git` (uv shells out to it to fetch the tag). To move to a newer
-release later, reinstall with the new tag and `--force`:
+**3. Check that it works**
 
 ```bash
-uv tool install --force "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<newer-semver>#subdirectory=runner"
+v6run list
 ```
 
-To run one study against an *older* release without changing your normal install, use
-`uvx` instead (runs it once, in a throwaway environment):
+This shows the algorithms and their versions. If the command isn't found, run
+`uv tool update-shell` and open a new terminal.
+
+**Upgrading:** run the same install command with the new version and `--force`:
 
 ```bash
-uvx --from "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<older-semver>#subdirectory=runner" v6run run study.yaml
+uv tool install --force "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<new-version>#subdirectory=runner"
 ```
 
-## One-time setup: `v6run init`
+Don't use `pip`, and don't use **v1.0.0**: it has known bugs that v1.1.0 fixes, including
+one that can show patient values in error messages.
 
-Run this once per server/collaboration you work with:
+## Connect to your server: `v6run init`
+
+Do this once for each server or collaboration:
 
 ```bash
 v6run init
 ```
 
-It asks for the server URL/port, the collaboration name, your organization's name,
-the database label your project agreed on, your username, and (only if the
-collaboration enforces encryption) the path to your organization's private key — see
-**Security** below before answering that one. It then asks where to keep your
-password (OS keychain, recommended, or ask every run) and optionally does a test
-login.
+| Question | What to fill in |
+|---|---|
+| Profile name | A short name you make up, such as `myproject`. Use only letters, numbers and underscores. **This is not your username.** |
+| Server URL | The address including `https://`, without the port or `/api` |
+| Port | Press Enter for `443`, unless your server uses another one |
+| API path | Press Enter for `/api`, unless your server uses another one |
+| Collaboration name | Exactly as in vantage6, including capitals |
+| Your organization's name | Exactly as in vantage6. This is the organization your account belongs to |
+| Database label | Press Enter for `default`, unless your project agreed on another one |
+| Username | Your vantage6 username |
+| Path to your organization's EXISTING node private key | The **full path** to the key file, such as `/home/you/keys/organization.pem`. A path starting with `~` doesn't work. Press Enter to skip if the collaboration isn't encrypted |
+| Store your password in the keychain, or ask every run? | Press Enter for `keychain`. See [Your password](#your-password) |
+| Password | Your vantage6 password. You don't see anything while you type; that's normal |
+| Test this profile now? | Press Enter for yes. If your account uses 2FA, it then asks for the code |
 
-This writes a **profile file** with no secret in it — `~/.config/v6run/profiles.yaml`
-on Linux, `~/Library/Application Support/v6run/profiles.yaml` on macOS,
-`%LOCALAPPDATA%\v6run\v6run\profiles.yaml` on Windows (`v6run init` prints the exact
-path). A study file (below) just names a profile by its short name; every connection
-detail lives here, once, not copy-pasted into every study.
+It worked if you see:
+
+```
+Test login succeeded: credentials, collaboration and organization all resolved.
+```
+
+**Don't know the exact collaboration name?** Fill in any name and run the test. The error
+lists the names you can choose from. Organization names work the same way.
+
+**Need to change something later?** Run `v6run init myproject` again, or edit the profile
+file. `v6run init` prints its location at the start:
+
+| System | Profile file |
+|---|---|
+| Linux | `~/.config/v6run/profiles.yaml` |
+| macOS | `~/Library/Application Support/v6run/profiles.yaml` |
+| Windows | `%LOCALAPPDATA%\v6run\v6run\profiles.yaml` |
+
+## Security: passwords, keys and 2FA
+
+There are three different secrets. They are easy to mix up:
+
+| Secret | What it's for | Do you use it with `v6run`? |
+|---|---|---|
+| **Your password** | Logging in as yourself | Yes |
+| **Private key** (a `.pem` file) | Reading encrypted results. Shared by your organization and its node | Yes, you give its location |
+| **API key** | Lets a *node* log in | **No.** It stays in the node config |
+
+Never share any of them by plain email or chat, or with an AI assistant. If one does get
+out, change your password or tell your node admin straight away.
+
+### Your password
+
+There are three ways to give `v6run` your password:
+
+| Method | Choose it when | Where the password is |
+|---|---|---|
+| **1. Keychain (recommended)** | You use your own computer | In your system's protected password store |
+| **2. Ask every time** | You share the computer, or it has no keychain | Nowhere, you type it for each run |
+| **3. Credentials file** | Runs have to start without you typing a password | As readable text in a file, so protect that file |
+
+If you use more than one, `v6run` first looks for the variable from method 3, then in the
+keychain, and only then asks you.
+
+#### Method 1: keychain (recommended)
+
+1. Run `v6run init` and press Enter at the `keychain` question.
+2. Type your password.
+3. Check for the message `Password stored in the OS keychain.`
+
+That's all. `v6run` gets the password itself from now on. Your computer may ask you to
+unlock the keychain.
+
+- **You see `Falling back to password_storage: prompt`:** your computer has no usable
+  keychain. This is common on servers and in WSL. You are now using method 2.
+- **Your vantage6 password changed:** run `v6run init myproject` again.
+- **You want to remove it:** run `v6run logout myproject`.
+
+#### Method 2: ask every time
+
+Type `prompt` at the keychain question. `v6run init` still asks for your password once, for
+the test login, but doesn't save it. After that, every `v6run run` asks for it.
+
+#### Method 3: credentials file
+
+This is for Linux and macOS. Keep the file **outside** any project or Git folder. Editors
+and coding assistants can read files in a project the moment you save them.
+
+1. Choose `prompt` in `v6run init`.
+2. Create the file and make sure only you can read it, *before* you put the password in:
+
+   ```bash
+   mkdir -p ~/.config/v6run
+   touch ~/.config/v6run/credentials.env
+   chmod 600 ~/.config/v6run/credentials.env
+   nano ~/.config/v6run/credentials.env
+   ```
+
+3. Add this line. The name is `V6RUN_`, then **your profile name in capitals**, then
+   `_PASSWORD`:
+
+   ```bash
+   export V6RUN_MYPROJECT_PASSWORD='your-password'
+   ```
+
+   Already have your password in another variable in the same file? Put this line below it.
+   The `$` is required:
+
+   ```bash
+   export V6RUN_MYPROJECT_PASSWORD="$MY_EXISTING_VARIABLE"
+   ```
+
+4. Load the file in every new terminal before you run a study:
+
+   ```bash
+   source ~/.config/v6run/credentials.env
+   v6run run study.yaml
+   ```
+
+**Does it still ask for your password?** Check whether the variable is filled, without
+showing the password:
+
+```bash
+[ -n "$V6RUN_MYPROJECT_PASSWORD" ] && echo "filled" || echo "EMPTY"
+```
+
+If it says `EMPTY`:
+- you didn't `source` the file in this terminal, or didn't save it
+- the name doesn't match your profile: profile `heartstudy` needs
+  `V6RUN_HEARTSTUDY_PASSWORD`
+- the word `export` is missing
+
+If it says `filled` but the login fails, check that you didn't forget the `$`. Never type
+the password directly in a command, because it then ends up in your terminal history.
+
+### Your organization's private key
+
+You only need this if your collaboration uses encryption.
+
+1. **Use the existing key.** Your organization and its node share one key. **Never create a
+   new one:** the node could then no longer read its messages.
+2. **Get it safely** from your node admin, not by plain email or chat. If you work on the
+   computer where the node runs, you can point to the file the node already uses.
+3. **Store it outside any project folder**, for example in `~/.config/v6run/keys/`.
+4. **Make sure only you can read it:**
+
+   ```bash
+   chmod 600 /full/path/to/organization.pem
+   ```
+
+   ```powershell
+   icacls <file> /inheritance:r /grant:r "%USERNAME%":F
+   ```
+
+5. **Give the full path** in `v6run init`.
+
+`v6run` compares your key with the one the server knows. If they don't match, or if the
+server has no key for your organization, it stops without changing anything. Ask your node
+admin for the right key; don't try another one.
+
+**Lost a laptop with the key on it?** Tell your node admin immediately, because the key may
+have to be replaced.
+
+### Two-factor authentication (2FA)
+
+We strongly recommend turning on 2FA for your vantage6 account. You don't have to set
+anything in `v6run`: it asks for the code when the server needs one. You type a code for
+every run, also if your password is stored.
+
+### What leaves an organization
+
+Only summary numbers, never rows of patient data. There is one exception to know about:
+`cox_regression` shares the exact times at which events happened, and how many. Check that
+everyone involved agrees with that before you use it.
+
+Still treat the results as project data. They can contain counts and other numbers for
+each organization.
 
 ## Running a study
 
-Generate a template for the algorithm you want, from its own parameter list (so it's
-never out of date):
+Start with `descriptive_statistics` on your own organization only. It's the simplest
+algorithm, so if something goes wrong, it's probably the setup.
+
+**1. Create a study file**
 
 ```bash
-v6run new logistic_regression -o study.yaml
+v6run new descriptive_statistics --profile myproject -o study.yaml
 ```
 
-Every **required** field is shown empty with its description as a comment; every
-**optional** one is commented out, showing its default. Fill in the required fields,
-and uncomment/adjust any optional one you need to change. A filled-in study file
-looks like:
+`--profile` is the name you chose in `v6run init`. If you leave it out, the file gets
+`profile: dev`, which is a test network for developers. If `study.yaml` already exists, it
+is overwritten without asking.
+
+**2. Fill it in**
 
 ```yaml
-study_format: 1
-profile: myproject              # written by `v6run init`
-algorithm: logistic_regression
-version: 0.2.1                  # a released version of this image, never "latest"
-# organizations: [alpha, beta]  # optional; omit for every organization in the collaboration
-output: results/logreg
+study_format: 1                 # leave this as it is
+profile: myproject              # the name you chose in `v6run init`
+algorithm: descriptive_statistics
+version: 0.2.0                  # filled in by `v6run new`
+organizations: [my_hospital]    # leave out to include every organization
+output: results/first-test      # folder for the results
+params:                         # the settings of this algorithm
+  statistics:
+    age: {stats: [mean, std, nrows, nans]}
+    sex: {stats: [counts]}
+```
+
+The lines above `params` are the same for every algorithm. What goes under `params` is
+explained in [Algorithm settings](#algorithm-settings).
+
+**3. Check it**
+
+```bash
+v6run validate study.yaml
+```
+
+This works offline and finds typing mistakes, missing settings and unknown options. It
+can't see the data, so it doesn't know whether a column exists.
+
+**4. Run it**
+
+```bash
+v6run run study.yaml
+```
+
+It waits up to 10 minutes. For a slow study, wait longer with `--wait-timeout 3600` (in
+seconds). To save the results somewhere else, use `--out other-folder`.
+
+**5. Does it work?** Remove the `organizations` line to include everyone, or list the
+organizations you want.
+
+Study files contain no secrets, so you can share them or add them to a paper. `v6run`
+refuses a file with a line it doesn't know, such as `password:`.
+
+## Reading the results
+
+The output folder contains:
+
+| File | What's in it |
+|---|---|
+| `result.json` | **The results**, plus warnings, errors and which organizations took part |
+| `summary.md` | An overview of the status, participation and warnings. It doesn't show the numbers |
+| `params.json` | The settings you sent |
+| `run_info.json` | The exact versions that were used |
+
+To look at the results in your terminal:
+
+```bash
+python3 -m json.tool results/first-test/result.json
+```
+
+Always check the **status** first:
+
+| Status | Meaning |
+|---|---|
+| `ok` | Everything worked |
+| `partial` | There is a result, but with a warning. Often an organization is missing. Read the warnings and participation before you use it |
+| `error` | There is no result. The errors say why |
+
+## Algorithm settings
+
+These settings go under `params` in your study file. `v6run new <algorithm>` creates a file
+with all of them: required settings are empty, and optional ones are switched off with a
+`#`. Remove the `#` to change one.
+
+**You can leave out every optional setting.** The defaults are right for most studies.
+
+### Your data
+
+- Every organization needs the **same column names**.
+- Predictors have to be **numbers**. Text such as `male`/`female` has to be turned into
+  `0`/`1` in the data first.
+- Survival times have to be **numbers**, such as days since diagnosis, not dates.
+- In a regression or survival analysis, a patient with a missing value in one of the
+  columns you use is left out.
+- If one organization doesn't have a column, it is left out of that analysis. With
+  `descriptive_statistics`, it is only left out for that column. The results show this.
+
+### Settings that every algorithm has
+
+| Setting | Default | What it does |
+|---|---|---|
+| `filters` | none | Use only some of the patients. See below |
+| `min_organizations` | `1` | Give no result if fewer organizations can take part |
+| `min_rows` | `5` | Leave out an organization with fewer usable patients. Can't be lower than 5 |
+| `timeout_s` | `300` | How many seconds to wait for each organization |
+
+`organizations` goes at the top of the study file, not under `params`.
+
+### Choosing patients with `filters`
+
+```yaml
+params:
+  filters:
+    sex: "F"                     # exactly this value
+    stage: ["II", "III"]         # one of these values
+    age: {gte: 18, lt: 80}       # a range of numbers
+```
+
+A patient has to match **all** filters. For ranges, use `gte` (at least), `gt` (more than),
+`lte` (at most) and `lt` (less than).
+
+### Turning a column into yes/no
+
+Logistic regression, Kaplan-Meier and Cox need a column with `1` (it happened) and `0` (it
+didn't). If your column already looks like that, you don't have to do anything.
+
+Otherwise, describe how to read it. This setting is called `outcome_representation` for
+logistic regression, and `event_representation` for Kaplan-Meier and Cox:
+
+| Your column | Setting | Result |
+|---|---|---|
+| Text, such as `dead` / `alive` | `{mode: equals, positive_value: "dead"}` | `dead` = 1, anything else = 0 |
+| Several values that count as yes | `{mode: isin, positive_values: ["dead", "deceased"]}` | One of these = 1, anything else = 0 |
+| Filled in only if it happened, such as a death date | `{mode: presence}` | Filled in = 1, empty = 0 |
+
+- Add `invert: true` to swap 0 and 1.
+- With `equals` and `isin`, a patient with an empty value is left out. With `presence`,
+  empty means "didn't happen", so only use it if that's true for your data.
+- Always put text in quotes. Without them, YAML reads `yes` and `no` as true and false.
+
+### Minimum numbers per organization
+
+An organization with too little data is left out. This protects patients and keeps results
+reliable. The limits apply to **each organization separately**, not to the total.
+
+| Algorithm | Each organization needs at least | Example with 3 predictors |
+|---|---|---|
+| `linear_regression`, `poisson_regression` | 10 patients × (predictors + 1) | 40 patients |
+| `logistic_regression` | 10 events × (predictors + 1) | 40 patients with outcome 1 |
+| `cox_regression` | 10 events × predictors | 30 events |
+| `kaplan_meier` | 10 events | - |
+
+If too many organizations are left out, first try fewer predictors. You can also lower a
+limit, but agree on that with the organizations first:
+
+| Setting | Default | Lowest allowed | Used by |
+|---|---|---|---|
+| `min_rows_per_parameter` | `10` | `1` | linear, Poisson |
+| `min_events` | `10` | `5` | logistic, Kaplan-Meier, Cox |
+| `min_events_per_parameter` | `10` | `1` | logistic, Cox |
+| `min_cell_count` | `5` | `3` | descriptive statistics |
+
+`v6run validate` doesn't check these lowest values. A value that's too low gives an error
+when you run the study.
+
+### descriptive_statistics
+
+Describes each column separately. [All details](algorithms/descriptive_statistics/README.md)
+
+```yaml
+params:
+  statistics:
+    age:
+      stats: [mean, std, minmax, binned_counts, nrows, nans]
+      bins: [18, 40, 60, 80, 110]
+    sex: {stats: [counts]}
+    bmi:
+      stats: [mean, std, outliers]
+      inliers: [10, 80]
+```
+
+Every column needs `stats:`, also if you ask for only one thing.
+
+| Option in `stats` | What you get | Also needed |
+|---|---|---|
+| `mean`, `std` | Mean and standard deviation | |
+| `minmax` | Lowest and highest value, rounded for privacy | |
+| `counts` | Number of patients per category | |
+| `binned_counts` | Number of patients per range | `bins` |
+| `nrows` | Number of patients **with** a value | |
+| `nans` | Number of patients **without** a value | |
+| `outliers` | Number of values outside the range you accept | `inliers` |
+
+| Setting per column | What it does |
+|---|---|
+| `bins` | The borders of the ranges. `[18, 40, 60]` gives 18 to 39 and 40 to 60. Values outside are not counted |
+| `inliers` | What you accept: a range such as `[10, 80]`, or a list of categories. Other values are left out of **all** statistics for that column |
+| `min_cap`, `max_cap` | Limits for `minmax`, so that extreme values aren't shown |
+
+| Other setting | Default | What it does |
+|---|---|---|
+| `min_cell_count` | `5` | Hide groups smaller than this |
+| `max_categories` | `20` | Show at most this many categories; the rest becomes `<other>` |
+
+Small groups are hidden. You may see a range (`lower: 20, upper: 30`),
+`suppressed: true`, or `suppressed_organizations: 2`, which means that two organizations
+are missing from that number. Medians and quantiles aren't available, because they can't be
+calculated exactly without sharing patient data.
+
+### linear_regression
+
+For a continuous outcome. [All details](algorithms/linear_regression/README.md)
+
+```yaml
+params:
+  predictor_cols: [age, bmi]
+  outcome_col: systolic_bp
+```
+
+| Setting | Required | What it does |
+|---|---|---|
+| `predictor_cols` | Yes | The columns that may explain the outcome |
+| `outcome_col` | Yes | The column you want to explain |
+| `min_rows_per_parameter` | No | See [Minimum numbers](#minimum-numbers-per-organization) |
+
+**Reading the result:** `estimate` is the change in the outcome when the predictor goes up
+by 1.
+
+### logistic_regression
+
+For a yes/no outcome. [All details](algorithms/logistic_regression/README.md)
+
+```yaml
 params:
   predictor_cols: [age, bmi]
   outcome_col: vital_status
   outcome_representation: {mode: equals, positive_value: "dead"}
 ```
 
-- `study_format`, `profile`, `algorithm`, `version` and `output` are fixed fields,
-  the same shape for every algorithm. `params` is specific to the algorithm named —
-  see its own README for every field's meaning.
-- `collaboration`/`initiating_org` normally come from the profile; set either here
-  only if this study should target a different collaboration/org than the profile's
-  default.
-- Nothing secret belongs in a study file — `v6run` rejects an unrecognized field
-  (including an accidental `password:`), so there's no silent way to smuggle one in.
-  A study file is safe to commit, share or attach to a paper.
+| Setting | Required | What it does |
+|---|---|---|
+| `predictor_cols` | Yes | The columns that may explain the outcome |
+| `outcome_col` | Yes | The yes/no column |
+| `outcome_representation` | If the column isn't 0/1 | See [Turning a column into yes/no](#turning-a-column-into-yesno) |
+| `l1_penalty` | No (`0`) | Above 0 shrinks weak predictors towards zero, to select variables |
+| `min_events`, `min_events_per_parameter` | No | See [Minimum numbers](#minimum-numbers-per-organization) |
 
-Then:
+**Reading the result:** `exp_estimate` is the odds ratio, with `exp_ci_lower` and
+`exp_ci_upper` as its confidence interval.
 
-```bash
-v6run validate study.yaml      # offline: checks the shape and every parameter
-v6run run study.yaml --out results/logreg
+**Using `l1_penalty`:** a higher value removes more predictors. Start small, for example
+with `0.01`, and compare a few values. You get no p-values or confidence intervals. It also
+takes much longer, because it needs many rounds, so add `--wait-timeout 3600`. You can leave
+the `admm_...` settings alone.
+
+### poisson_regression
+
+For counts or rates. [All details](algorithms/poisson_regression/README.md)
+
+```yaml
+params:
+  predictor_cols: [age]
+  outcome_col: num_visits
+  exposure_col: years_followed
 ```
 
-`run` validates again, logs in (asking for a two-factor code only if your account
-needs one), creates the task, and waits for it — bounded by `--wait-timeout`
-(default 600s), so it never hangs forever even if an organization's node is down.
+| Setting | Required | What it does |
+|---|---|---|
+| `predictor_cols` | Yes | The columns that may explain the count |
+| `outcome_col` | Yes | The count: 0, 1, 2 and so on |
+| `exposure_col` | No | How long each patient was followed. Always above 0. Use it if that differs between patients |
+| `min_rows_per_parameter` | No | See [Minimum numbers](#minimum-numbers-per-organization) |
 
-The output directory gets:
+**Reading the result:** `exp_estimate` is the rate ratio. A warning about *overdispersion*
+means that the counts vary more than this model expects, so the real uncertainty is larger
+than shown.
 
-- **`result.json`** — the full result envelope: every org's participation, warnings,
-  errors, and the result itself.
-- **`params.json`** — exactly what was sent, for the record.
-- **`summary.md`** — a readable version of the same thing.
+### kaplan_meier
 
-`v6run run` also prints participation and warnings directly to the terminal, because
-a **`partial`** result (some organizations excluded, or failed) must never look like
-a clean one at a glance. Check the participation table in `summary.md`/`result.json`
-for *why* each organization was included or excluded before trusting a result —
-common reasons are a missing column, too few rows/events to meet the agreed privacy
-floor, or no node running for that organization at all.
+For a survival curve. [All details](algorithms/kaplan_meier/README.md)
+
+```yaml
+params:
+  time_col: days_followed
+  event_col: death_date
+  event_representation: {mode: presence}
+  time_resolution: 30
+```
+
+| Setting | Required | What it does |
+|---|---|---|
+| `time_col` | Yes | Time until the event, or until the last contact. Never negative |
+| `event_col` | Yes | Whether the event happened: 1 = yes, 0 = no (censored) |
+| `event_representation` | If the column isn't 0/1 | See [Turning a column into yes/no](#turning-a-column-into-yesno) |
+| `time_resolution` | No (`30`) | The step size of the curve, in the unit of `time_col`. At least 7 |
+| `min_events` | No | See [Minimum numbers](#minimum-numbers-per-organization) |
+
+**Use days for `time_col`.** The steps can't be smaller than 7, so with months or years the
+curve gets very rough.
+
+**Reading the result:** `curve` gives the `survival` at each point in time, with its
+confidence interval. For one curve per group, run the study once per group with `filters`.
+
+### cox_regression
+
+For factors that relate to survival time. [All details](algorithms/cox_regression/README.md)
+
+```yaml
+params:
+  time_col: days_followed
+  event_col: vital_status
+  event_representation: {mode: equals, positive_value: "dead"}
+  predictor_cols: [age, bmi]
+```
+
+| Setting | Required | What it does |
+|---|---|---|
+| `time_col` | Yes | Time until the event, or until the last contact. Never negative |
+| `event_col` | Yes | Whether the event happened: 1 = yes, 0 = no (censored) |
+| `event_representation` | If the column isn't 0/1 | See [Turning a column into yes/no](#turning-a-column-into-yesno) |
+| `predictor_cols` | Yes | The columns that may explain survival |
+| `min_events`, `min_events_per_parameter` | No | See [Minimum numbers](#minimum-numbers-per-organization) |
+
+**Reading the result:** `exp_estimate` is the hazard ratio. Above 1 means a higher risk.
+
+**Good to know**
+- This algorithm shares exact event times. See
+  [What leaves an organization](#what-leaves-an-organization).
+- Results can differ slightly from R or Python's `lifelines`. Those use Efron's method for
+  events at the same time by default; this uses Breslow's.
+
+### Advanced settings
+
+Most studies never need these.
+
+| Setting | Default | Used by | What it does |
+|---|---|---|---|
+| `on_node_failure` | `abort` | logistic, Poisson, Cox | If an organization fails halfway: `abort` stops, `restart_without` starts again without it |
+| `max_iterations` | `25` (Cox: `10`) | logistic, Poisson, Cox | Maximum number of calculation rounds |
+| `tolerance` | `1e-8` (Cox: `1e-6`) | logistic, Poisson, Cox | How precise the answer has to be before it stops |
+| `risk_set_min_change` | `1` (off) | Kaplan-Meier, Cox | Extra privacy: only give new numbers after at least this many patients have left the study |
+| `max_held_event_fraction` | no limit | Kaplan-Meier, Cox | Stop if the setting above affects more than this share of events (0 to 1) |
+| `admm_rho`, `admm_relaxation`, `admm_max_iterations`, `admm_abs_tol`, `admm_rel_tol` | see the algorithm's README | logistic with `l1_penalty` | Fine-tuning of the L1 calculation |
 
 ## Running from Python
 
-Prefer a plain Python script to the CLI command above? `scripts/` has one
-independently-executable `.py` file per algorithm — edit its top-of-file
-constants (profile, version, organizations, parameters), then just run it:
+You can also run a study from a Python file. The `scripts/` folder has one ready-made
+script for each algorithm. For these you need a copy of this repository:
 
 ```bash
+git clone https://github.com/mdw-nl/mdw-v6-algorithms
+cd mdw-v6-algorithms
 uv run python scripts/run_logistic_regression.py
 ```
 
-It validates and runs the exact same way `v6run run` does (same params model,
-same output files), just without a separate study.yaml file. Credentials and
-keys are set up exactly once via `v6run init`, the same as above — see
-**Security** below; nothing new to configure for this folder. See
-[`scripts/README.md`](scripts/README.md) for the full explanation.
-
-## Security: passwords, keys and 2FA
-
-Read this section before pointing `v6run` at anything other than the local dev
-network.
-
-**What's stored where:** the profile file (above) has no secret in it at all. Your
-password goes to the OS keychain (macOS Keychain, Windows Credential Manager, Secret
-Service/KWallet on Linux) — or, if you chose `password_storage: prompt`, is asked
-every run instead and never stored. Your organization's private key stays wherever
-you put the file; the profile only records its path. Nothing secret ever goes in a
-study file or a results folder.
-
-**Never put credentials, keys or env files inside a project or repository folder** —
-not even temporarily "just to test something". This isn't the usual "secrets don't
-belong in git" reminder: an editor, IDE extension or coding-agent file watcher can
-surface a file's plaintext content the moment it's saved, completely independent of
-any read/write permission on that path (a real incident, not a hypothetical). Keep
-credentials and keys under `~/.config/v6run/` (or whatever path `v6run init` prints
-for your OS) — outside every project directory, always.
-
-**The OS keychain** protects a stored password from being copied, committed, shared
-or backed up along with your files — it does **not** protect against malware already
-running as you. On a shared or managed machine, prefer `password_storage: prompt`
-during `v6run init`. For a fully automated/non-interactive run, set
-`V6RUN_<PROFILE>_PASSWORD` (uppercased profile name) from a `chmod 600` file outside
-any project folder, sourced into your shell before running `v6run` — never typed
-directly into a command (it would land in your shell history).
-
-**Your organization's private key, step by step:**
-
-1. vantage6 encryption keys belong to the **organization**, not to you personally —
-   every member of your organization, and its node, share the same key. You need
-   your organization's **existing** key, never a freshly generated one.
-2. Get it from your node admin over a secure channel — never by plain email or chat.
-3. Save it under `~/.config/v6run/keys/` (or the OS equivalent), then restrict its
-   permissions: `chmod 600 <file>` on macOS/Linux, `icacls <file> /inheritance:r
-   /grant:r "%USERNAME%":F` on Windows.
-4. Point `v6run init`'s private-key prompt at that path. **Never generate a new
-   key** — vantage6 lets a client upload a new public key the moment it doesn't
-   match what the server has on file, and `v6run` would normally do exactly that
-   silently. To prevent this, it checks the organization's registered key
-   *before* connecting for real, and refuses to continue if it doesn't match, or if
-   the organization has no key registered at all — in either case, **stop and ask
-   your node admin for the organization's existing key**; don't retry with a new one.
-5. **If a laptop with this key on it is lost or stolen**, tell your node admin
-   immediately — the organization's key may need rotating, which also means
-   updating the node's own configuration to match.
-
-**Two-factor authentication** is strongly recommended for every researcher account.
-Nothing to configure on the `v6run` side: it tries to log in without a code first,
-and asks for one interactively only if the server says your account requires it.
-
-**Logging out:** `v6run logout <profile>` removes a stored password from the
-keychain (the profile file itself stays, so you can log back in). Delete the key
-file yourself if you're done with a project for good.
-
-**What results contain:** every algorithm in this repo releases aggregates by design
-— row-level data never leaves a node, with one documented, deliberate exception:
-`cox_regression` shares each node's exact unique event times and their frequencies
-(mitigated by a minimum-events floor and a risk-set guard; see its own README,
-"Privacy", for why). Every other algorithm's own README has a "Privacy" section too.
-Treat a results folder as project data regardless: it can carry model coefficients,
-per-site counts and other numbers specific to your collaboration.
-
-## Versions and reproducibility
-
-Every image has its own semantic version — a breaking change to its parameters or
-output shape is a major bump, recorded in that image's `CHANGELOG.md` alongside an
-explicit **"Results change: yes/no"** line, the thing researchers care about more
-than the API. A study file always names a specific version, never `latest`.
-
-**The runner never upgrades a study file on its own** — not its image version, not
-its parameters. It resolves `algorithm`/`version` to an exact, digest-pinned image
-(`ghcr.io/.../<name>@sha256:...`) from its own bundled `images.lock`, records that
-resolved reference (plus the runner version, the exact commit it was installed from,
-`study_format` and your profile name) in `run_info.json` alongside the results — so
-two runs of the same study file, same version, are verifiably the same image. If a
-study names a version this runner's `images.lock` doesn't have (an older study, or
-a typo), `run` refuses with a clear error rather than guessing; check
-[the releases page](https://github.com/mdw-nl/mdw-v6-algorithms/releases)
-for the runner release that was current when that version was in use. Bumping
-`version` in a study file is always your own, explicit choice — a major version can
-rename parameters, and a released image is **never deleted**, even once a later
-version supersedes it, so an old study can always be rerun exactly as first run by
-installing the runner release that matches its `version` (the "run it once with
-`uvx`" command above). If a newer runner release exists, `run` prints a one-line
-notice after a successful run (a quick, best-effort check — it never blocks a run
-if GitHub isn't reachable).
-
-## For node admins
-
-The only vantage6 node setting this repo needs is allowing its images, if your node
-restricts which images may run:
-
-```yaml
-allowed_algorithms: ['^ghcr\.io/mdw-nl/mdw-v6-algorithms/.*']
-```
-
-Every image is public on GHCR, so no registry credentials are needed in the node
-config to pull one. Attach your dataset under whatever `database_label` your project
-agreed on (the default is `default`) — it must match what every researcher's study
-file sends. When handing your organization's private key to a researcher, use a
-secure channel (never plain email/chat) and make clear it's the organization's
-**existing** key, shared with the node — see **Security** above for what happens if
-a client ever connects with a different one.
+First change the settings at the top of the script: the profile, the organizations and the
+columns. It uses the same profile and password as `v6run` and saves the same files. See
+[`scripts/README.md`](scripts/README.md), and [`runner/README.md`](runner/README.md) for
+using `v6run` in your own code.
 
 ## Troubleshooting
 
-- **A column is "missing" or "non-numeric" for one organization.** Its node is
-  correctly excluding itself (`MISSING_COLUMN`/`NON_NUMERIC`/`NON_BINARY` in
-  `result.json`'s `errors`) rather than crashing or silently miscounting — check that
-  organization's dataset against the study's `predictor_cols`/`outcome_col`.
-- **Result status is `partial`.** Read the participation table first: an excluded
-  organization's `reason` says why (below a row/event floor, a bad column, a
-  deliberate `organizations` restriction). A `partial` result is still a real,
-  correctly-computed result over fewer organizations — not a broken one.
-- **A run times out** (`--wait-timeout`, default 600s). Usually means an
-  organization in the collaboration has no node currently running. Either wait and
-  retry, or set `organizations` in the study file to exclude it.
-- **"This organization has no public key registered" / "does not match this
-  organization's public key"** — stop. See **Security** above; don't retry with a
-  different key without talking to your node admin first.
-- **"`<algorithm>` doesn't know about ... at all" / "only knows version ..., but
-  the study asks for ..."** — `run` refuses before ever creating a task: the
-  study's `version` isn't the one in this runner's own `images.lock`. Check the
-  image's own `CHANGELOG.md` in this repo for its released versions, or
-  [the releases page](https://github.com/mdw-nl/mdw-v6-algorithms/releases) for
-  the runner release that has the version your study names.
-- **Two-factor problems.** `v6run` only asks for a code when the server says your
-  account needs one. If it doesn't ask but your account has 2FA enabled, your
-  account may not have finished 2FA setup yet (log in through another vantage6
-  client once to complete that, then retry).
+**Connecting**
+
+| What you see | What to do |
+|---|---|
+| `Authentication failed` | Check your password and 2FA code. With a credentials file, also check the `$` |
+| It keeps asking for your password | See [Method 3](#method-3-credentials-file), or use the keychain |
+| `Collaboration '...' not found; available: [...]` | Your login works. Copy the right name from the list. The same goes for `Organization` |
+| `private_key_path (...) does not exist` | Use the full path, not one starting with `~` |
+| `does not match this organization's public key`, or no public key registered | **Stop.** Ask your node admin for the existing key |
+| `is readable by group or others` | Run the `chmod 600` command it shows. Your study still runs |
+| `Login did not complete` | 2FA isn't set up yet. Scan the QR code it shows, then try again |
+
+**Running**
+
+| What you see | What to do |
+|---|---|
+| It tries to connect to `localhost` | Your study file says `profile: dev`. Change it to your own profile |
+| `only knows '...' version ...` | Your study file and `v6run` have different versions. Check `v6run list` |
+| `MISSING_COLUMN` | That organization doesn't have the column. Check the spelling and capitals |
+| `NON_NUMERIC` | The column contains text. See [Your data](#your-data) |
+| `NON_BINARY` | The column has other values than 0 and 1. See [Turning a column into yes/no](#turning-a-column-into-yesno) |
+| `BELOW_MIN_ROWS`, `BELOW_MIN_EVENTS` | Too little data there. See [Minimum numbers](#minimum-numbers-per-organization) |
+| `QUORUM_NOT_MET` | Too few organizations could take part. The participation list says why |
+| `TIMEOUT` | That node is probably offline. Ask its admin, or leave it out with `organizations` |
+| An organization fails without a clear reason | Ask its node admin whether they approved the image |
+
+## Versions and reproducibility
+
+Each algorithm has its own version, and your study file always names one. `v6run` turns it
+into one exact image, identified by a fingerprint (a *digest*), and saves that in
+`run_info.json`. The same study file with the same version therefore always runs the same
+code.
+
+- **`v6run` never changes your study file.** It only tells you when there's a newer release.
+  You decide when to change `version`.
+- **Before you change a version**, read the `CHANGELOG.md` in the algorithm's folder. Each
+  new version says whether results change.
+- **Old versions are never deleted.** To run an old study again without changing your
+  installation, use the release it was made with:
+
+  ```bash
+  uvx --from "git+https://github.com/mdw-nl/mdw-v6-algorithms@v<old-version>#subdirectory=runner" v6run run study.yaml
+  ```
+
+  All releases are on [the releases page](https://github.com/mdw-nl/mdw-v6-algorithms/releases).
+
+For a real study, always install a release such as `@v1.1.0`, never a branch.
+
+## For node admins
+
+**Approving the images.** If your node limits which images may run, add ours to
+`allowed_algorithms` in the node config and restart the node. **Every organization that
+takes part has to do this**, including the one that starts the study. Choose one of these:
+
+*Approve each version yourself (strictest).* `v6run list` shows the exact digest of each
+algorithm. After a new release, the new version only runs once you've added it.
+
+```yaml
+policies:
+  allowed_algorithms:
+    - '^ghcr\.io/mdw-nl/mdw-v6-algorithms/cox_regression@sha256:<digest>$'
+```
+
+*Trust every release.* You do this once:
+
+```yaml
+policies:
+  allowed_algorithms:
+    - '^ghcr\.io/mdw-nl/mdw-v6-algorithms/[a-z0-9_]+@sha256:[0-9a-f]{64}$'
+```
+
+This also allows older releases, including v1.0.0 with its known bugs. An earlier version
+of this README recommended a pattern ending in `/.*`. Please replace it, because it also
+allows unreleased test images.
+
+**Other things to know**
+- The images are public, so you don't need a login to download them.
+- The database label has to be the same at every organization. `default` is the default.
+- You can limit who may start studies on your node with `allowed_users` and
+  `allowed_organizations`, also under `policies`.
+- Give researchers your organization's **existing** private key in a safe way. Never share
+  the node's `api_key`.
 
 ## For developers
 
-Adding or changing an algorithm, working on `v6core` or the runner itself, or
-standing up the dev network: see [`AGENTS.md`](AGENTS.MD) (architecture, privacy
-rules, testing, release process) and [`HANDOFF.md`](HANDOFF.md) (current status,
-in-progress work, gotchas already found). Quick start:
+Adding or changing an algorithm, working on `v6core` or the runner, or using the local test
+network: see [`AGENTS.md`](AGENTS.MD) (architecture, privacy rules, testing, releases) and
+[`HANDOFF.md`](HANDOFF.md) (current status and known traps). Quick start:
 
 ```bash
 make setup                                   # install everything (uv sync)
@@ -306,6 +758,8 @@ uv run v6run run examples/studies/descriptive_statistics.yaml
 make smoke IMAGE=descriptive_statistics      # push-local, then run that image's example studies and check the envelopes
 make net-down
 ```
+
+Run `make data` before `make test`. Otherwise many tests are skipped.
 
 Repository layout:
 
@@ -319,3 +773,6 @@ datavalgen/          # synthetic test-data schemas and generated profiles
 examples/studies/    # example study files, all runnable against the dev network
 docker/              # the shared base image every algorithm image builds from
 ```
+
+This repository has no UI and no algorithm store, on purpose. `v6run` is the only supported
+way to run these analyses.

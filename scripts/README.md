@@ -37,7 +37,7 @@ Open `scripts/config.yaml` and fill in:
 | `api_path` | `/api`, unless your server uses another one |
 | `collaboration_name` | Exactly as in vantage6, including capitals |
 | `initiating_org` | Your organization's name, exactly as in vantage6 |
-| `private_key_path` | The **full path** to your organization's existing private key, such as `/home/you/keys/organization.pem`. A path starting with `~` doesn't work. Leave it `null` if the collaboration isn't encrypted |
+| `private_key_path` | The **full path** to your organization's existing private key, such as `/home/you/keys/organization.pem`. Leave it `null` if the collaboration isn't encrypted |
 | `database_label` | `default`, unless your project agreed on another one |
 
 [Before you start](../README.md#before-you-start) says where to find these.
@@ -181,8 +181,8 @@ organization. Before you use `cox_regression`, read
 | `still has 'REPLACE_ME'` | Fill in the settings it names in `scripts/config.yaml` |
 | `Missing required environment variable` | Load your credentials file in this terminal, step 3 |
 | `Authentication failed` | Check your username, password and 2FA code. Did you use single quotes in step 3? |
-| `private_key_path (...) does not exist` | Use the full path, not one starting with `~` |
-| `KeyError: 'id'` | The collaboration is probably encrypted. Fill in `private_key_path` |
+| `private_key_path (...) does not exist` | Check the path to your key |
+| `requires encryption, but input is not encrypted` | You didn't fill in your private key |
 | `Collaboration '...' not found; available: [...]` | Your login works. Copy the right name from the list |
 
 For everything else, see [Troubleshooting](../README.md#troubleshooting).

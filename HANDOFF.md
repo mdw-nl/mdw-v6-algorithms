@@ -181,7 +181,12 @@ when this behaviour changed, so nothing covers it today.
    - If it fails halfway, just run it again. Image tags that already exist are reused, not
      rebuilt.
    - The same rule means a **forgotten version bump ships the old image without an
-     error**. Run `make release-plan` first: it must list all six images.
+     error**. Run `make release-plan` first and check it lists exactly the
+     algorithms you actually bumped -- that was all six for `1.1.0`, but
+     `make release-plan` only ever lists whatever changed since the last
+     release, never a fixed set. For `1.2.0` (runner/release-tooling only, no
+     algorithm version bump) it should be empty -- a normal runner-only release
+     (AGENTS.md §11.1), not an error.
 7. **No longer a manual step.** `release.yml` now runs
    `release/build_images_lock.py sync-versions` right after writing `images.lock`,
    in the same commit: it updates every `scripts/run_*.py`'s `VERSION`, every

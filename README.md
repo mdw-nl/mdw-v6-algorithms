@@ -133,7 +133,7 @@ v6run init
 | Your organization's name | Exactly as in vantage6. This is the organization your account belongs to |
 | Database label | Press Enter for `default`, unless your project agreed on another one |
 | Username | Your vantage6 username |
-| Path to your organization's EXISTING node private key | The **full path** to the key file, such as `/home/you/keys/organization.pem`. A path starting with `~` doesn't work. Press Enter to skip if the collaboration isn't encrypted |
+| Path to your organization's EXISTING node private key | The **full path** to the key file, such as `/home/you/keys/organization.pem`. Press Enter to skip if the collaboration isn't encrypted |
 | Store your password in the keychain, or ask every run? | Press Enter for `keychain`. See [Your password](#your-password) |
 | Password | Your vantage6 password. You don't see anything while you type; that's normal |
 | Test this profile now? | Press Enter for yes. If your account uses 2FA, it then asks for the code |
@@ -696,11 +696,11 @@ To start studies from your own program or notebook, see
 | `Authentication failed` | Check your password and 2FA code. With a credentials file, also check the `$` |
 | It keeps asking for your password | See [Method 3](#method-3-credentials-file), or use the keychain |
 | `Collaboration '...' not found; available: [...]` | Your login works. Copy the right name from the list. The same goes for `Organization` |
-| `private_key_path (...) does not exist` | Use the full path, not one starting with `~` |
+| `private_key_path (...) does not exist` | Check the path to your key |
 | `does not match this organization's public key`, or no public key registered | **Stop.** Ask your node admin for the existing key |
 | `is readable by group or others` | Run the `chmod 600` command it shows. Your study still runs |
 | `Login did not complete` | 2FA isn't set up yet. Scan the QR code it shows, then try again |
-| `KeyError: 'id'` right after logging in | The collaboration is probably encrypted, but you didn't fill in a private key |
+| `requires encryption, but input is not encrypted` | You didn't fill in your private key |
 | `Missing required environment variable 'MDW_V6_...'` | Python scripts: load your credentials file in this terminal |
 
 **Running**

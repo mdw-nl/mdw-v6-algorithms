@@ -76,12 +76,21 @@ def test_readme_install_command_matches_images_lock_repo_tag():
     # placeholder) must track the actual latest release -- release.yml's
     # sync-versions step updates it for every final (non pre-release) release.
     lock = json.loads(IMAGES_LOCK_PATH.read_text())
+    repo_tag = lock["repo_tag"]
+    # A pre-release (-rc.1, -test, ...) never touches the README -- it keeps
+    # naming the last final release on purpose (sync_readme_install_version's
+    # own behavior). Without this skip, cutting a pre-release ahead of a final
+    # one would make `main` red and block that final release.
+    if "-" in repo_tag.split("+", 1)[0]:
+        pytest.skip(
+            f"images.lock's repo_tag ({repo_tag!r}) is a pre-release; README keeps the last final one"
+        )
     match = re.search(
         r'uv tool install "git\+https://github\.com/mdw-nl/mdw-v6-algorithms@(v\S+?)#subdirectory=runner"',
         README_PATH.read_text(),
     )
     assert match, "README.md's first install command not found"
-    assert match.group(1) == lock["repo_tag"]
+    assert match.group(1) == repo_tag
 
 
 @pytest.fixture

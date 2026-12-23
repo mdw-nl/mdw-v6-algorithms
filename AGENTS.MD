@@ -615,7 +615,7 @@ Researchers use one of these two:
    constants and passes the dict straight in, with no YAML file at all.
    `run()` also accepts an optional `server_profile: ServerProfile`, used
    directly instead of resolving `study.profile` against `v6run init`'s profile
-   file -- `scripts/config.py` builds one from its own local constants
+   file -- `scripts/_config_loader.py` builds one from `scripts/config.yaml`
    (deliberately independent of the profile/keychain system, matching
    `ideal4omop-poc`'s `real-network/config.py`), so `study.profile` is just a
    placeholder string in that case.

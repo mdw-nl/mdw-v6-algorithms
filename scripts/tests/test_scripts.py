@@ -23,8 +23,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = REPO_ROOT / "scripts"
 ALGORITHMS_DIR = REPO_ROOT / "algorithms"
 IMAGES_LOCK_PATH = REPO_ROOT / "runner" / "v6run" / "images.lock"
-CONFIG_PATH = SCRIPTS_DIR / "config.py"
-CONFIG_EXAMPLE_PATH = SCRIPTS_DIR / "config.example.py"
+CONFIG_PATH = SCRIPTS_DIR / "config.yaml"
+CONFIG_EXAMPLE_PATH = SCRIPTS_DIR / "config.example.yaml"
 
 SCRIPT_PATHS = sorted(SCRIPTS_DIR.glob("run_*.py"))
 
@@ -84,26 +84,28 @@ def images_lock_matching_scripts():
 
 @pytest.fixture
 def temp_config_file(monkeypatch):
-    """A scripts/config.py pointing at the local dev network, for the duration of
-    the subprocess tests below -- restored (or removed) unconditionally
-    afterward, so a developer's own real config.py is never disturbed.
+    """A scripts/config.yaml pointing at the local dev network, for the
+    duration of the subprocess tests below -- restored (or removed)
+    unconditionally afterward, so a developer's own real config.yaml is never
+    disturbed.
 
-    Built from config.example.py's own template (REPLACE_ME values swapped for
-    the dev network's fixed ones), not a hand-written duplicate, so this fixture
-    can't silently drift out of sync with the real template's structure.
+    Built from config.example.yaml's own template (REPLACE_ME values swapped
+    for the dev network's fixed ones), not a hand-written duplicate, so this
+    fixture can't silently drift out of sync with the real template's
+    structure.
     """
     original = CONFIG_PATH.read_text() if CONFIG_PATH.exists() else None
     monkeypatch.setenv("MDW_V6_USERNAME", "dev_admin")
     monkeypatch.setenv("MDW_V6_PASSWORD", "ior8ahP7ahqu3ees")
     raw = CONFIG_EXAMPLE_PATH.read_text()
     substitutions = {
-        'SERVER_URL = "REPLACE_ME"': 'SERVER_URL = "http://localhost"',
-        "SERVER_PORT = 443": "SERVER_PORT = 7601",
-        'COLLABORATION_NAME = "REPLACE_ME"': 'COLLABORATION_NAME = "mdw-dev"',
-        'INITIATING_ORG = "REPLACE_ME"': 'INITIATING_ORG = "alpha"',
+        'server_url: "REPLACE_ME"': 'server_url: "http://localhost"',
+        "server_port: 443": "server_port: 7601",
+        'collaboration_name: "REPLACE_ME"': 'collaboration_name: "mdw-dev"',
+        'initiating_org: "REPLACE_ME"': 'initiating_org: "alpha"',
     }
     for old in substitutions:
-        assert old in raw, f"config.example.py changed ({old!r} not found there); update this fixture"
+        assert old in raw, f"config.example.yaml changed ({old!r} not found there); update this fixture"
     dev_config = raw
     for old, new in substitutions.items():
         dev_config = dev_config.replace(old, new)

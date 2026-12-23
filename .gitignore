@@ -8,4 +8,4 @@ dev-network/generated/
 /results/
 *.egg-info/
 .env
-/scripts/config.py
+/scripts/config.yaml
